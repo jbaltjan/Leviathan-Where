@@ -38,8 +38,10 @@ export class MainMap {
     this.map = L.map(el, { zoomControl: false, attributionControl: true })
       .setView(saved ? [saved.lat, saved.lng] : [51.1657, 10.4515], saved ? saved.zoom : 6);
     this.hadSavedView = !!saved;
+    // Alles unten links stapeln (von oben: Zoom, Maßstab, Quellenangabe); rechts unten liegt der +-Knopf.
+    this.map.attributionControl.setPosition('bottomleft');
+    L.control.scale({ imperial: false, position: 'bottomleft' }).addTo(this.map);
     L.control.zoom({ position: 'bottomleft' }).addTo(this.map);
-    L.control.scale({ imperial: false, position: 'bottomright' }).addTo(this.map);
     this.baseLayers = addBaseLayers(this.map);
     this.pinLayer = L.layerGroup().addTo(this.map);
     this.markers = new Map();
