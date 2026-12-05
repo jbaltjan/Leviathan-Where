@@ -13,7 +13,15 @@ var HEADERS = [
   'id', 'title', 'description', 'tags', 'lat', 'lng', 'accuracy', 'photos',
   'createdBy', 'createdAt', 'updatedBy', 'updatedAt', 'deleted', 'serverTime', 'maps', 'events'
 ];
-var API_VERSION = 2;
+var API_VERSION = 3;
+var LABEL_SHEET = 'Labels';
+var LABEL_HEADERS = ['label', 'color', 'since'];
+// Muss mit web/js/colors.js übereinstimmen (wird getestet).
+var PALETTE = [
+  '#e6194b', '#3cb44b', '#4363d8', '#f58231', '#911eb4', '#42d4f4',
+  '#f032e6', '#bfef45', '#fabed4', '#469990', '#9a6324', '#dcbeff'
+];
+var COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
 var MAX_PHOTO_BYTES = 8 * 1024 * 1024;
 var ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 
@@ -178,12 +186,15 @@ function handleSync_(req) {
     }
 
     var out = [];
+    var all = [];
     for (var j = 0; j < values.length; j++) {
       var p = rowToPin_(values[j], cols);
       if (!p.id) continue;
+      all.push(p);
       if (p.serverTime >= since || touched[p.id]) out.push(p);
     }
-    return { ok: true, version: API_VERSION, serverNow: now, pins: out };
+    var labelColors = updateLabelColors_(all, now);
+    return { ok: true, version: API_VERSION, serverNow: now, pins: out, labelColors: labelColors };
   } finally {
     lock.releaseLock();
   }
@@ -275,6 +286,91 @@ function rowToPin_(row, cols) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Label-Farben                                                        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Jedes Label bekommt beim ersten Auftauchen einmal eine Farbe, die im Blatt "Labels" gespeichert
+ * wird und sich danach nicht mehr ändert. Nur wenn ein Label in keinem Pin mehr vorkommt, wird es
+ * entfernt und seine Farbe frei. Farben können im Blatt von Hand geändert werden (#rrggbb).
+ * Neue Labels: Wunschfarbe aus dem Namen (Hash), ist sie belegt, die nächste freie.
+ * Reihenfolge neuer Labels: zuerst solche an erster Stelle eines Pins, dann ältere zuerst
+ * (entspricht der bisherigen Berechnung in der App, damit beim Umstieg nichts springt).
+ */
+function updateLabelColors_(pins, now) {
+  // Object.create(null): Labels wie "constructor" oder "__proto__" sind sonst schon "vorhanden".
+  var firstSeen = Object.create(null), primary = Object.create(null);
+  pins.forEach(function (p) {
+    if (p.deleted) return;
+    p.tags.forEach(function (t, i) {
+      if (!(t in firstSeen) || p.createdAt < firstSeen[t]) firstSeen[t] = p.createdAt;
+      if (i === 0) primary[t] = true;
+    });
+  });
+
+  var sheet = getSpreadsheet_().getSheetByName(LABEL_SHEET);
+  if (!sheet) {
+    sheet = getSpreadsheet_().insertSheet(LABEL_SHEET);
+    sheet.getRange(1, 1, sheet.getMaxRows(), LABEL_HEADERS.length).setNumberFormat('@');
+    sheet.getRange(1, 1, 1, LABEL_HEADERS.length).setValues([LABEL_HEADERS]).setFontWeight('bold');
+    sheet.setFrozenRows(1);
+  }
+  var lastRow = sheet.getLastRow();
+  var oldRows = lastRow > 1 ? sheet.getRange(2, 1, lastRow - 1, LABEL_HEADERS.length).getValues() : [];
+
+  var kept = [], used = Object.create(null), known = Object.create(null), changed = false;
+  oldRows.forEach(function (r) {
+    var label = String(r[0]).trim();
+    var color = String(r[1]).trim();
+    if (!label || known[label] || !(label in firstSeen)) { if (label) changed = true; return; } // nicht mehr benutzt
+    if (!COLOR_PATTERN.test(color)) { changed = true; return; } // ungültig -> neu vergeben
+    known[label] = true;
+    used[color.toLowerCase()] = true;
+    kept.push([label, color, String(r[2] || '')]);
+  });
+
+  var byAge = function (a, b) { return firstSeen[a] - firstSeen[b] || (a < b ? -1 : a > b ? 1 : 0); };
+  var fresh = Object.keys(firstSeen).filter(function (t) { return !known[t]; });
+  var order = fresh.filter(function (t) { return primary[t]; }).sort(byAge)
+    .concat(fresh.filter(function (t) { return !primary[t]; }).sort(byAge));
+  order.forEach(function (t) {
+    var color = freeColor_(t, used);
+    used[color] = true;
+    kept.push([t, color, String(now)]);
+    changed = true;
+  });
+
+  if (changed) {
+    var rows = kept.slice();
+    while (rows.length < oldRows.length) rows.push(['', '', '']); // übrig gebliebene Zeilen leeren
+    if (rows.length) writeRows_(sheet, 2, rows);
+  }
+  var map = Object.create(null);
+  kept.forEach(function (r) { map[r[0]] = r[1]; });
+  return map;
+}
+
+function hashIndex_(tag) {
+  var h = 2166136261; // FNV-1a über Unicode-Codepunkte, wie in der App
+  for (var i = 0; i < tag.length; i++) {
+    var cp = tag.codePointAt(i);
+    if (cp > 0xffff) i++;
+    h ^= cp;
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) % PALETTE.length;
+}
+
+function freeColor_(tag, used) {
+  var start = hashIndex_(tag);
+  for (var i = 0; i < PALETTE.length; i++) {
+    var c = PALETTE[(start + i) % PALETTE.length];
+    if (!used[c]) return c;
+  }
+  return PALETTE[start]; // mehr als 12 Labels: Wiederholung unvermeidbar
+}
+
+/* ------------------------------------------------------------------ */
 /* Fotos                                                               */
 /* ------------------------------------------------------------------ */
 
@@ -305,11 +401,13 @@ function handleGetPhoto_(req) {
 /* Hilfsfunktionen                                                     */
 /* ------------------------------------------------------------------ */
 
+function getSpreadsheet_() {
+  var ssId = PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID');
+  return ssId ? SpreadsheetApp.openById(ssId) : SpreadsheetApp.getActiveSpreadsheet();
+}
+
 function getSheet_() {
-  var props = PropertiesService.getScriptProperties();
-  var ssId = props.getProperty('SPREADSHEET_ID');
-  var ss = ssId ? SpreadsheetApp.openById(ssId) : SpreadsheetApp.getActiveSpreadsheet();
-  var sheet = ss.getSheetByName(SHEET_NAME);
+  var sheet = getSpreadsheet_().getSheetByName(SHEET_NAME);
   if (!sheet) throw new Error('not_set_up');
   ensureHeaders_(sheet);
   return sheet;

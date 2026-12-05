@@ -399,6 +399,35 @@ await step('Editor: Label nach vorne holen ändert die Farbe, Schreibweise der V
   assert.deepEqual((await cardTitles(p)).sort(), ['Brief Süd', 'Reihenfolge']);
 });
 
+await step('Label-Farben sind fest: Änderung im Blatt „Labels“ kommt auf allen Geräten an und bleibt offline', async () => {
+  const p = A.page;
+  const sh = srv.gas.sheets.get('Labels');
+  const rows = sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().filter((r) => r[0]);
+  const before = Object.fromEntries(rows);
+  assert.ok(before.truhe && before.wald && before.brief, JSON.stringify(before));
+  assert.equal(new Set(Object.values(before)).size, rows.length, 'doppelte Farben');
+  const i = rows.findIndex((r) => r[0] === 'truhe');
+  sh.getRange(2 + i, 2, 1, 1).setValues([['#123456']]);
+  const dot = (pg) => pg.$eval('.leaflet-marker-icon[title="Reihenfolge"] .pin-dot', (e) => e.style.background);
+  const colorOf = (pg, t) => pg.evaluate(async (tag) => (await import('./js/colors.js')).tagColor(tag), t);
+
+  await syncViaPill(p);
+  await p.click('.tabbar button[data-view="map"]');
+  await p.waitForFunction(() => document.querySelector('.leaflet-marker-icon[title="Reihenfolge"] .pin-dot')?.style.background === 'rgb(18, 52, 86)');
+  for (const t of ['wald', 'brief']) assert.equal(await colorOf(p, t), before[t], t);
+
+  await syncViaPill(B.page);
+  for (const t of ['wald', 'brief']) assert.equal(await colorOf(B.page, t), before[t], `B ${t}`);
+  assert.equal(await colorOf(B.page, 'truhe'), '#123456');
+
+  await offline(A);
+  await p.reload();
+  await p.waitForSelector('.leaflet-marker-icon[title="Reihenfolge"] .pin-dot');
+  assert.equal(await dot(p), 'rgb(18, 52, 86)');
+  await online(A);
+  await syncViaPill(p);
+});
+
 await step('Veraltetes Backend: App synchronisiert nicht und zeigt Hinweis', async () => {
   srv.gas.context.API_VERSION = 1;
   const before = srv.rows().length;
@@ -412,7 +441,7 @@ await step('Veraltetes Backend: App synchronisiert nicht und zeigt Hinweis', asy
   await createPin(page, { title: 'Darf nicht hoch' });
   await page.waitForTimeout(1500);
   assert.equal(srv.rows().length, before);
-  srv.gas.context.API_VERSION = 2;
+  srv.gas.context.API_VERSION = 3;
   await syncViaPill(page);
   await waitFor(() => !!rowByTitle('Darf nicht hoch'));
   await C.close();

@@ -6,6 +6,7 @@ import { call, ApiError, errorMessage } from './api.js';
 import { isConfigured } from './settings.js';
 import { blobToBase64, base64ToBytes } from './util.js';
 import { makeThumb, dropCachedUrl } from './photos.js';
+import { setServerColors } from './colors.js';
 
 const LOCAL_FIELDS = ['dirty'];
 const REQUIRED_API = 2; // Backend muss das Feld "events" kennen
@@ -164,6 +165,15 @@ async function doSync() {
     await reconcilePhotos(pin);
     changed = true;
   }
+  // Feste Label-Farben (ab Backend v3). Fehlt das Feld, bleiben die zuletzt bekannten.
+  if (res.labelColors && typeof res.labelColors === 'object') {
+    const prev = await db.getMeta('labelColors', null);
+    if (JSON.stringify(prev) !== JSON.stringify(res.labelColors)) {
+      await db.setMeta('labelColors', res.labelColors);
+      setServerColors(res.labelColors);
+      changed = true;
+    }
+  }
   await db.setMeta('lastSync', res.serverNow);
   if (changed) notifyDataChanged();
 
@@ -211,9 +221,18 @@ export function syncNow() {
 }
 
 /** Vollständig neu vom Server laden (lokale ungesyncte Änderungen bleiben erhalten). */
-export async function resetSyncCursor() {
+export async function resetSyncCursor({ newGroup = false } = {}) {
   await db.setMeta('lastSync', 0);
   await db.setMeta('apiVersion', 0);
+  if (newGroup) {
+    await db.setMeta('labelColors', null);
+    setServerColors(null);
+  }
+}
+
+/** Beim Start die zuletzt vom Backend erhaltenen Label-Farben laden. */
+export async function loadServerColors() {
+  setServerColors(await db.getMeta('labelColors', null));
 }
 
 let timer = null;

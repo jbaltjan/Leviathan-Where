@@ -1,7 +1,7 @@
 // Testet die Farbvergabe der Labels (web/js/colors.js).
 // Start: node tests/colors.test.mjs
 import assert from 'node:assert/strict';
-import { assignTagColors, tagColor, pinColor, NO_TAG_COLOR } from '../web/js/colors.js';
+import { assignTagColors, tagColor, pinColor, NO_TAG_COLOR, setServerColors, PALETTE } from '../web/js/colors.js';
 
 let n = 0;
 const pin = (tags, createdAt, extra = {}) => ({ id: `p${n++}`, tags, createdAt, ...extra });
@@ -73,6 +73,38 @@ test('gelöschte Pins zählen nicht, Pin ohne Label ist grau', () => {
   assignTagColors([pin(['weg'], 1, { deleted: true }), pin(['da'], 2)]);
   assert.equal(pinColor(pin([], 3)), NO_TAG_COLOR);
   assert.equal(pinColor(pin(['da'], 4)), tagColor('da'));
+});
+
+test('Farben vom Backend haben Vorrang, unabhängig von der Reihenfolge der Labels', () => {
+  setServerColors({ dinge: '#4363d8', home: '#911EB4' });
+  const pins = [pin(['dinge'], 1), pin(['home', 'dinge'], 2)];
+  assignTagColors(pins);
+  assert.equal(tagColor('dinge'), '#4363d8');
+  assert.equal(tagColor('home'), '#911eb4');
+  setServerColors(null);
+});
+
+test('offline neues Label: Vorschau-Farbe kollidiert nicht mit Backend-Farben', () => {
+  // Wunschfarbe von "neu" belegen wir absichtlich im Backend
+  assignTagColors([]);
+  const wish = tagColor('neu');
+  setServerColors({ alt: wish });
+  assignTagColors([pin(['alt'], 1), pin(['neu'], 2)]);
+  assert.equal(tagColor('alt'), wish);
+  assert.notEqual(tagColor('neu'), wish);
+  assert.ok(PALETTE.includes(tagColor('neu')));
+  setServerColors(null);
+});
+
+test('ungültige Farbwerte vom Backend werden ignoriert (landen sonst in style-Attributen)', () => {
+  setServerColors({ a: 'red', b: '#12345', c: '#123456"><img src=x>', d: 42, e: '#abcdef' });
+  assignTagColors([pin(['a', 'b', 'c', 'd', 'e'], 1)]);
+  for (const t of ['a', 'b', 'c', 'd']) assert.ok(PALETTE.includes(tagColor(t)), t);
+  assert.equal(tagColor('e'), '#abcdef');
+  setServerColors('kaputt');
+  assignTagColors([pin(['a'], 1)]);
+  assert.ok(PALETTE.includes(tagColor('a')));
+  setServerColors(null);
 });
 
 console.log(`\n${passed} Farb-Tests bestanden.`);

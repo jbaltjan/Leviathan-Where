@@ -50,7 +50,7 @@ Das Skript läuft aber immer unter dem Konto dieser Person (siehe Hinweise unten
 1. Im Apps-Script-Editor den Inhalt von `Code.gs` durch die neue Version ersetzen, speichern.
 2. **Bereitstellen → Bereitstellungen verwalten → Bearbeiten (Stift) → Version: Neue Version → Bereitstellen**.
    So bleibt die URL gleich (eine „Neue Bereitstellung“ würde eine neue URL erzeugen).
-3. `setup` muss nicht erneut ausgeführt werden. Neue Spalten legt das Skript selbst an.
+3. `setup` muss nicht erneut ausgeführt werden. Neue Spalten und Blätter (z. B. „Labels“) legt das Skript selbst an.
 
 Ist das Backend älter als die App, zeigt die App „Backend-Skript ist veraltet“ und synchronisiert nicht, bis es aktualisiert ist.
 Lokale Änderungen bleiben so lange auf dem Handy. Am besten das Backend **vor** dem App-Update aktualisieren:
@@ -95,8 +95,12 @@ Falls er nach außen gelangt: Funktion `rotateKey` im Apps Script ausführen und
 - **Veranstaltung** (oben links): wählen, in welcher Veranstaltung man gerade ist. Neue Pins werden ihr automatisch zugeordnet,
   Pins anderer Veranstaltungen sind ausgeblendet. „Alle Pins“ zeigt alles, „Ohne Veranstaltung“ die noch nicht zugeordneten.
   Ein Pin kann zu mehreren Veranstaltungen gehören (z. B. ein Versteck, das jedes Jahr genutzt wird).
-- **Labels:** Das erste Label bestimmt die Pin-Farbe (automatisch, auf allen Geräten gleich; Pins ohne Label sind grau).
-  Bis 12 Labels bekommt jedes eine eigene Farbe, danach wiederholen sich Farben. Neue Labels verschieben vorhandene Farben in der Regel nicht.
+- **Labels:** Das erste Label bestimmt die Pin-Farbe (Pins ohne Label sind grau).
+  Jedes Label bekommt beim ersten Auftauchen eine Farbe, die im Blatt **„Labels“** der Tabelle gespeichert wird und danach
+  fest bleibt, auch wenn das Label nach vorne rückt oder neue Labels dazukommen. Erst wenn ein Label aus allen Pins
+  verschwunden ist, wird seine Farbe wieder frei. Bis 12 Labels bekommt jedes eine eigene Farbe, danach wiederholen sich Farben.
+  Farben lassen sich im Blatt „Labels“ von Hand ändern (Format `#rrggbb`, z. B. `#ff8800`); ungültige Werte ersetzt das
+  Backend beim nächsten Sync. Ein offline neu angelegtes Label zeigt bis zum nächsten Sync eine vorläufige Farbe.
   Im Editor ein Label antippen, um es nach vorne zu holen.
 - **Legende auf der Karte:** Label antippen blendet alle Pins mit dieser Farbe aus bzw. wieder ein. Gilt auch für die Liste.
 - **Mehrfachauswahl** (Liste → *Auswählen*): markierte Pins einer Veranstaltung zuordnen, aus der aktuellen Veranstaltung entfernen,

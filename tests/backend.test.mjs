@@ -135,7 +135,7 @@ test('eigene Zusatzspalten bleiben erhalten', () => {
 
 test('Veranstaltungen werden gespeichert, alte Apps überschreiben sie nicht', () => {
   let res = post({ action: 'sync', key, since: 0, changes: [pin('iiiiiiii-9', { events: ['Leviathan 2026', 'Test, mit Komma'], updatedAt: 10 })] });
-  assert.equal(res.version, 2);
+  assert.equal(res.version, 3);
   assert.deepEqual(res.pins.find((x) => x.id === 'iiiiiiii-9').events, ['Leviathan 2026', 'Test mit Komma']);
   // ältere App-Version schickt kein "events"-Feld -> Zuordnung bleibt erhalten
   const old = pin('iiiiiiii-9', { title: 'von alter App', updatedAt: 11 });
@@ -147,7 +147,7 @@ test('Veranstaltungen werden gespeichert, alte Apps überschreiben sie nicht', (
   // leere Liste entfernt die Zuordnung bewusst
   res = post({ action: 'sync', key, since: 0, changes: [pin('iiiiiiii-9', { events: [], updatedAt: 12 })] });
   assert.deepEqual(res.pins.find((x) => x.id === 'iiiiiiii-9').events, []);
-  assert.equal(post({ action: 'ping', key }).version, 2);
+  assert.equal(post({ action: 'ping', key }).version, 3);
 });
 
 test('fehlende Spalte "events" wird in bestehender Tabelle ergänzt', () => {
@@ -163,6 +163,105 @@ test('fehlende Spalte "events" wird in bestehender Tabelle ergänzt', () => {
   assert.deepEqual(r.pins[0].events, ['A']);
   const head2 = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
   assert.ok(head2.includes('events'));
+});
+
+/* ---------------- Label-Farben ---------------- */
+const colorsMod = await import('../web/js/colors.js');
+
+function freshGas() {
+  const g = loadAppsScript({ maxRows: 3 });
+  g.context.setup();
+  const k = g.props.get('GROUP_KEY');
+  const sync = (changes = []) => JSON.parse(g.context.doPost({ postData: { contents: JSON.stringify({ action: 'sync', key: k, since: 0, changes }) } }).getContent());
+  const labelRows = () => {
+    const sh = g.sheets.get('Labels');
+    return sh.getRange(2, 1, Math.max(sh.getLastRow() - 1, 1), 3).getValues().filter((r) => r[0]);
+  };
+  return { g, sync, labelRows };
+}
+
+test('Palette in Code.gs und App identisch', () => {
+  assert.deepEqual([...gas.context.PALETTE], colorsMod.PALETTE);
+});
+
+test('Umstieg: gespeicherte Farben = bisher in der App berechnete Farben (kein Springen)', () => {
+  // Datenlage wie bei euch: "dinge" steht auf einem älteren Pin an erster Stelle
+  const { sync } = freshGas();
+  const pins = [
+    pin('pppppppp-01', { tags: ['dinge'], createdAt: 100 }),
+    pin('pppppppp-02', { tags: [], createdAt: 200 }),
+    pin('pppppppp-03', { tags: ['home'], createdAt: 150 }),
+    pin('pppppppp-04', { tags: ['home'], createdAt: 120 }),
+    pin('pppppppp-05', { tags: ['fotostammtgarnichtvondadulügner', 'dinge'], createdAt: 300 })
+  ];
+  const res = sync(pins);
+  colorsMod.setServerColors(null);
+  colorsMod.assignTagColors(pins);
+  for (const t of ['dinge', 'home', 'fotostammtgarnichtvondadulügner']) {
+    assert.equal(res.labelColors[t], colorsMod.tagColor(t), t);
+  }
+  assert.equal(new Set(Object.values(res.labelColors)).size, 3);
+});
+
+test('Farben bleiben, wenn ein Label nach vorne rückt oder auf älteren Pins auftaucht', () => {
+  const { sync } = freshGas();
+  const a = sync([pin('qqqqqqqq-01', { tags: ['alpha'], createdAt: 500 }), pin('qqqqqqqq-02', { tags: ['beta', 'gamma'], createdAt: 600 })]).labelColors;
+  // "gamma" wird erstes Label auf einem sehr alten Pin, neue Labels kommen dazu
+  const b = sync([pin('qqqqqqqq-03', { tags: ['gamma', 'delta'], createdAt: 1 }), pin('qqqqqqqq-01', { tags: ['epsilon', 'alpha'], createdAt: 500, updatedAt: 5000 })]).labelColors;
+  for (const t of ['alpha', 'beta', 'gamma']) assert.equal(b[t], a[t], t);
+  assert.equal(new Set(Object.values(b)).size, 5);
+});
+
+test('Farbe wird erst frei, wenn das Label in keinem Pin mehr vorkommt', () => {
+  const { sync, labelRows } = freshGas();
+  sync([pin('rrrrrrrr-01', { tags: ['weg', 'bleibt'], createdAt: 1 }), pin('rrrrrrrr-02', { tags: ['weg'], createdAt: 2 })]);
+  let res = sync([pin('rrrrrrrr-01', { tags: ['bleibt'], createdAt: 1, updatedAt: 5000 })]);
+  assert.ok('weg' in res.labelColors, 'noch auf Pin 2');
+  res = sync([pin('rrrrrrrr-02', { deleted: true, tags: ['weg'], createdAt: 2, updatedAt: 5000 })]);
+  assert.ok(!('weg' in res.labelColors));
+  assert.deepEqual(labelRows().map((r) => r[0]), ['bleibt']);
+});
+
+test('Farbe im Blatt "Labels" von Hand änderbar, ungültige Werte werden ersetzt', () => {
+  const { g, sync } = freshGas();
+  sync([pin('ssssssss-01', { tags: ['rot', 'blau'], createdAt: 1 })]);
+  const sh = g.sheets.get('Labels');
+  const rows = sh.getRange(2, 1, 2, 3).getValues();
+  const iRot = rows.findIndex((r) => r[0] === 'rot'), iBlau = 1 - iRot;
+  sh.getRange(2 + iRot, 2, 1, 1).setValues([['#123456']]);
+  sh.getRange(2 + iBlau, 2, 1, 1).setValues([['"><script>']]);
+  const res = sync();
+  assert.equal(res.labelColors.rot, '#123456');
+  assert.match(res.labelColors.blau, /^#[0-9a-f]{6}$/);
+});
+
+test('Labels wie "constructor" oder "__proto__" bekommen ganz normal eine Farbe', () => {
+  const { sync } = freshGas();
+  const res = sync([pin('tttttttt-01', { tags: ['constructor', '__proto__', 'toString'], createdAt: 1 })]);
+  const lc = JSON.parse(JSON.stringify(res.labelColors));
+  assert.deepEqual(Object.keys(lc).sort(), ['__proto__', 'constructor', 'toString']);
+  for (const c of Object.values(lc)) assert.match(c, /^#[0-9a-f]{6}$/);
+});
+
+test('Zufallsdaten: Erstvergabe im Backend = bisherige Berechnung in der App (200 Durchläufe)', () => {
+  let seed = 12345;
+  const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return seed % n; };
+  const names = ['home', 'dinge', 'fotostammtgarnichtvondadulügner', 'truhe', 'wald', 'brief', 'schlüssel', 'kiste', 'nord', 'süd', 'Ärger', '🗝️ geheim', 'a', 'b'];
+  for (let run = 0; run < 200; run++) {
+    const { sync } = freshGas();
+    const pins = [];
+    const count = 1 + rnd(12);
+    for (let k = 0; k < count; k++) {
+      const tags = [...new Set(Array.from({ length: rnd(4) }, () => names[rnd(names.length)]))];
+      pins.push(pin(`uuuuuu${String(run).padStart(3, '0')}-${String(k).padStart(2, '0')}`, { tags, createdAt: 1 + rnd(50), deleted: rnd(8) === 0 }));
+    }
+    const res = sync(pins);
+    colorsMod.setServerColors(null);
+    colorsMod.assignTagColors(pins);
+    const tagsInUse = new Set(pins.filter((p) => !p.deleted).flatMap((p) => p.tags));
+    assert.deepEqual(Object.keys(res.labelColors).sort(), [...tagsInUse].sort(), `Lauf ${run}`);
+    for (const t of tagsInUse) assert.equal(res.labelColors[t], colorsMod.tagColor(t), `Lauf ${run}: ${t}`);
+  }
 });
 
 console.log(`\n${passed} Backend-Tests bestanden.`);

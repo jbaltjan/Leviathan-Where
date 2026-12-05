@@ -9,7 +9,7 @@ import {
 import { tagColor, firstTag, textOn, NO_TAG_COLOR, assignTagColors } from './colors.js';
 import {
   syncNow, startAutoSync, onStatus, status as syncStatus, refreshPending, onDataChanged,
-  notifyDataChanged, resetSyncCursor, deletePhoto
+  notifyDataChanged, resetSyncCursor, deletePhoto, loadServerColors
 } from './sync.js';
 import {
   countTiles, tilesForBounds, downloadTiles, tileCacheStats, clearTileCache, MAX_TILES_PER_DOWNLOAD
@@ -1071,7 +1071,7 @@ async function joinGroup(apiUrl, key) {
   }
   const changed = apiUrl !== getSettings().apiUrl;
   saveSettings({ apiUrl, key });
-  if (changed) await resetSyncCursor();
+  if (changed) await resetSyncCursor({ newGroup: true });
   toast('Gruppe gespeichert');
   syncNow();
   return true;
@@ -1329,6 +1329,7 @@ async function init() {
   onStatus(renderSyncPill);
   onDataChanged(() => loadPins());
 
+  await loadServerColors();
   await loadPins();
   if (!mainMap.hadSavedView && state.pins.length) { mainMap.fitPins(state.pins); centeredOnGps = true; }
   await refreshPending();

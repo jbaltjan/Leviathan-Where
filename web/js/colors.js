@@ -1,5 +1,6 @@
 // Pin-Farben: abgeleitet aus dem ersten Label, auf allen Geräten gleich.
-const PALETTE = [
+// Muss mit PALETTE in apps-script/Code.gs übereinstimmen (Test prüft das).
+export const PALETTE = [
   '#e6194b', '#3cb44b', '#4363d8', '#f58231', '#911eb4', '#42d4f4',
   '#f032e6', '#bfef45', '#fabed4', '#469990', '#9a6324', '#dcbeff'
 ];
@@ -14,11 +15,13 @@ function hashIndex(tag) {
   return (h >>> 0) % PALETTE.length;
 }
 
-// Vergabe ohne Doppelungen (bis 12 Labels): Jedes Label startet bei seiner Wunschfarbe (Hash)
-// und nimmt die nächste freie, falls sie schon vergeben ist.
-// Reihenfolge: zuerst Labels, die irgendwo an erster Stelle stehen (= Pin-Farben auf der Karte),
-// dann die übrigen; jeweils das älteste Label (frühester Pin) zuerst. Alle Geräte haben dieselben
-// Pins und kommen daher auf dieselben Farben.
+// Farben kommen vom Backend (Blatt „Labels“) und bleiben dort fest, bis ein Label aus allen Pins
+// verschwindet. Labels, die das Backend noch nicht kennt (offline neu angelegt), bekommen lokal eine
+// Vorschau-Farbe nach derselben Regel wie im Backend: Wunschfarbe (Hash), sonst die nächste freie.
+// Reihenfolge der Vorschau: zuerst Labels an erster Stelle, dann die übrigen; jeweils ältestes zuerst.
+// Ohne Farben vom Backend (alte Backend-Version) wird alles so lokal berechnet.
+const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+let server = new Map();
 let assigned = new Map();
 let used = new Set();
 
@@ -29,6 +32,15 @@ function freeColor(tag) {
     if (!used.has(c)) return c;
   }
   return PALETTE[start]; // mehr als 12 Labels: Wiederholung unvermeidbar
+}
+
+/** Farbtabelle vom Backend übernehmen. Nur gültige Hex-Farben (Werte landen in style-Attributen). */
+export function setServerColors(map) {
+  server = new Map();
+  if (!map || typeof map !== 'object') return;
+  for (const [t, c] of Object.entries(map)) {
+    if (typeof c === 'string' && COLOR_RE.test(c)) server.set(t, c.toLowerCase());
+  }
 }
 
 export function assignTagColors(pins) {
@@ -50,6 +62,12 @@ export function assignTagColors(pins) {
   assigned = new Map();
   used = new Set();
   for (const t of order) {
+    if (!server.has(t)) continue;
+    assigned.set(t, server.get(t));
+    used.add(server.get(t));
+  }
+  for (const t of order) {
+    if (assigned.has(t)) continue;
     const c = freeColor(t);
     assigned.set(t, c);
     used.add(c);
