@@ -31,7 +31,8 @@ function setup() {
   sheet.setFrozenRows(1);
 
   if (!props.getProperty('FOLDER_ID')) {
-    var folder = DriveApp.createFolder('Leviathan Where – Fotos');
+    // Neben der Tabelle anlegen, damit Fotos im selben (z. B. gemeinsamen) Bereich liegen.
+    var folder = parentFolderOf_(ss.getId()).createFolder('Leviathan Where – Fotos');
     props.setProperty('FOLDER_ID', folder.getId());
   }
   if (!props.getProperty('GROUP_KEY')) {
@@ -39,7 +40,19 @@ function setup() {
   }
   Logger.log('Einrichtung fertig.');
   Logger.log('Gruppenschlüssel: ' + props.getProperty('GROUP_KEY'));
-  Logger.log('Foto-Ordner-ID: ' + props.getProperty('FOLDER_ID'));
+  var photoFolder = DriveApp.getFolderById(props.getProperty('FOLDER_ID'));
+  Logger.log('Foto-Ordner: ' + photoFolder.getName() + ' – ' + photoFolder.getUrl());
+}
+
+/** Ordner, in dem die Datei liegt; ersatzweise "Meine Ablage". */
+function parentFolderOf_(fileId) {
+  try {
+    var parents = DriveApp.getFileById(fileId).getParents();
+    if (parents.hasNext()) return parents.next();
+  } catch (e) {
+    Logger.log('Übergeordneter Ordner nicht ermittelbar: ' + e);
+  }
+  return DriveApp.getRootFolder();
 }
 
 /** Erzeugt einen neuen Gruppenschlüssel (alte Einladungslinks werden ungültig). */

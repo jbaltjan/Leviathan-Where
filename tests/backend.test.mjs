@@ -21,6 +21,13 @@ function test(name, fn) {
   console.log(`✓ ${name}`);
 }
 
+test('Foto-Ordner liegt neben der Tabelle (gemeinsamer Bereich)', () => {
+  const folder = gas.globals.DriveApp.getFolderById(gas.props.get('FOLDER_ID'));
+  assert.equal(folder.getName(), 'Leviathan Where – Fotos');
+  assert.equal(folder.parent.getName(), 'Gemeinsame Ablage');
+  assert.ok(gas.log.some((l) => l.startsWith('Foto-Ordner: Leviathan Where – Fotos – https://')));
+});
+
 test('falscher Schlüssel wird abgelehnt', () => {
   assert.deepEqual(post({ action: 'ping', key: 'falsch' }), { ok: false, error: 'unauthorized' });
   assert.equal(post({ action: 'ping', key }).ok, true);

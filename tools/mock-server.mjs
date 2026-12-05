@@ -111,12 +111,15 @@ function createGoogleMocks({ maxRows = 5, maxCols = 20 } = {}) {
   }
 
   const folders = new Map();
-  function makeFolder(name) {
+  function makeFolder(name, parent = null) {
     const id = `folder-${folders.size + 1}`;
     const files = [];
     const folder = {
-      name, files,
+      name, files, parent,
       getId: () => id,
+      getName: () => name,
+      getUrl: () => `https://drive.google.com/drive/folders/${id}`,
+      createFolder: (n) => makeFolder(n, folder),
       createFile: (blob) => {
         const file = {
           name: blob.getName(), blob, description: '',
@@ -137,6 +140,11 @@ function createGoogleMocks({ maxRows = 5, maxCols = 20 } = {}) {
     return folder;
   }
 
+  // Die Tabelle liegt in einem (gemeinsamen) Ordner, nicht direkt in "Meine Ablage".
+  const rootFolder = makeFolder('Meine Ablage');
+  const sharedFolder = makeFolder('Gemeinsame Ablage');
+  const iter = (list) => { let i = 0; return { hasNext: () => i < list.length, next: () => list[i++] }; };
+
   const toSigned = (buf) => Array.from(new Int8Array(buf.buffer, buf.byteOffset, buf.byteLength));
   const fromSigned = (arr) => Buffer.from(Int8Array.from(arr).buffer);
 
@@ -152,7 +160,12 @@ function createGoogleMocks({ maxRows = 5, maxCols = 20 } = {}) {
       })
     },
     DriveApp: {
-      createFolder: (n) => makeFolder(n),
+      createFolder: (n) => makeFolder(n, rootFolder),
+      getRootFolder: () => rootFolder,
+      getFileById: (id) => {
+        if (id !== 'mock-spreadsheet') throw new Error('Datei fehlt');
+        return { getParents: () => iter([sharedFolder]) };
+      },
       getFolderById: (id) => { const f = folders.get(id); if (!f) throw new Error('Ordner fehlt'); return f; }
     },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },

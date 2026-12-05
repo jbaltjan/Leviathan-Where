@@ -20,20 +20,30 @@ tests/          Backend-Tests und End-to-End-Test (zwei Geräte, offline/online)
 
 ## 1. Backend einrichten (einmalig)
 
-Eine Person aus der Gruppe mit Google-Konto macht das. Die Daten liegen danach in deren Google Drive.
+Eine Person aus der Gruppe mit Google-Konto macht das. Tabelle und Fotos können in einem **gemeinsamen Drive-Ordner bzw. einer geteilten Ablage** liegen.
+Das Skript läuft aber immer unter dem Konto dieser Person (siehe Hinweise unten).
 
-1. Neue Google-Tabelle anlegen, z. B. „Leviathan Where“.
-2. **Erweiterungen → Apps Script** öffnen.
-3. Den Inhalt von `Code.gs` im Editor komplett durch [`apps-script/Code.gs`](apps-script/Code.gs) ersetzen, speichern.
+1. Im gemeinsamen Drive-Bereich: **Neu → Google Tabellen**, z. B. „Leviathan Where“.
+2. In der Tabelle **Erweiterungen → Apps Script** öffnen.
+3. Den Inhalt von `Code.gs` im Editor komplett durch [`apps-script/Code.gs`](apps-script/Code.gs) ersetzen, speichern (Strg/Cmd + S).
 4. Oben in der Funktionsauswahl **`setup`** wählen und **Ausführen** klicken.
    Google fragt nach Berechtigungen (Tabelle + Drive) → erlauben.
-   (Bei „Google hat diese App nicht überprüft“: *Erweitert → Zu … wechseln (unsicher)*. Das ist dein eigenes Skript.)
+   (Bei „Google hat diese App nicht überprüft“: *Erweitert → Zu … wechseln (unsicher)*. Das ist euer eigenes Skript.)
 5. Im **Ausführungsprotokoll** steht der **Gruppenschlüssel**, notieren.
-   Es gibt jetzt ein Blatt „Pins“ und in Drive den Ordner „Leviathan Where – Fotos“.
-6. **Bereitstellen → Neue Bereitstellung** → Zahnrad → **Web-App**
+   Es gibt jetzt ein Blatt „Pins“ und **neben der Tabelle** den Ordner „Leviathan Where – Fotos“ (Link steht im Protokoll).
+6. **Bereitstellen → Neue Bereitstellung** → Zahnrad neben „Typ auswählen“ → **Web-App**
    - Ausführen als: **Ich**
    - Zugriff: **Jeder** (nicht „Jeder mit Google-Konto“, sonst blockiert der Browser die Anfragen)
    - **Bereitstellen** → die **Web-App-URL** (`https://script.google.com/macros/s/…/exec`) kopieren.
+
+**Hinweise zum gemeinsamen Drive-Bereich**
+- Alle mit Zugriff auf den Bereich sehen Tabelle und Fotos, also auch, wo die Verstecke sind. Haben Spielende dort Zugriff,
+  besser einen Ordner nur für die Orga verwenden.
+- Die Web-App läuft unter dem Konto der Person, die sie bereitgestellt hat. Verliert diese Person den Zugriff auf den Bereich
+  oder wird ihr Konto gelöscht, funktioniert der Sync nicht mehr. Dann stellt jemand anderes die Web-App neu bereit:
+  `setup` erneut ausführen, neue URL und neuen Schlüssel eintragen, neuen Einladungslink verteilen. Die Daten bleiben erhalten.
+- Bietet Google bei „Zugriff“ nur „Jeder in <Organisation>“ an, hat die Google-Workspace-Verwaltung anonyme Web-Apps gesperrt.
+  Dann muss ein privates Google-Konto (z. B. Gmail) die Tabelle anlegen und bereitstellen.
 
 > Wenn `Code.gs` später geändert wird: **Bereitstellen → Bereitstellungen verwalten → Bearbeiten (Stift) → Version: Neue Version**.
 > So bleibt die URL gleich. Eine „Neue Bereitstellung“ erzeugt eine neue URL.
