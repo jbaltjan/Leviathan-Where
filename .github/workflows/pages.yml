@@ -20,6 +20,8 @@ jobs:
           node-version: 22
       - name: Backend-Tests (Code.gs mit simulierten Google-Diensten)
         run: node tests/backend.test.mjs
+      - name: Farb-Tests
+        run: node tests/colors.test.mjs
 
   deploy:
     needs: test

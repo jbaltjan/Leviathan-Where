@@ -96,6 +96,7 @@ Falls er nach außen gelangt: Funktion `rotateKey` im Apps Script ausführen und
   Pins anderer Veranstaltungen sind ausgeblendet. „Alle Pins“ zeigt alles, „Ohne Veranstaltung“ die noch nicht zugeordneten.
   Ein Pin kann zu mehreren Veranstaltungen gehören (z. B. ein Versteck, das jedes Jahr genutzt wird).
 - **Labels:** Das erste Label bestimmt die Pin-Farbe (automatisch, auf allen Geräten gleich; Pins ohne Label sind grau).
+  Bis 12 Labels bekommt jedes eine eigene Farbe, danach wiederholen sich Farben. Neue Labels verschieben vorhandene Farben in der Regel nicht.
   Im Editor ein Label antippen, um es nach vorne zu holen.
 - **Legende auf der Karte:** Label antippen blendet alle Pins mit dieser Farbe aus bzw. wieder ein. Gilt auch für die Liste.
 - **Mehrfachauswahl** (Liste → *Auswählen*): markierte Pins einer Veranstaltung zuordnen, aus der aktuellen Veranstaltung entfernen,
@@ -136,6 +137,7 @@ Kein Build-Schritt. Lokal testen (Node 22):
 ```bash
 node tools/mock-server.mjs        # Web-App auf :8080, simuliertes Backend auf :8081 (Schlüssel wird ausgegeben)
 node tests/backend.test.mjs       # Tests für Code.gs
+node tests/colors.test.mjs        # Tests für die Label-Farben
 node tests/e2e.test.mjs           # Browser-Test mit zwei Geräten (benötigt Playwright + Chromium)
 ```
 

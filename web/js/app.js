@@ -6,7 +6,7 @@ import { processImageFile, cachedUrl, dropCachedUrl } from './photos.js';
 import {
   getSettings, saveSettings, isConfigured, makeInviteLink, parseInvite, TILE_PRESETS, NO_EVENT
 } from './settings.js';
-import { tagColor, firstTag, textOn, NO_TAG_COLOR } from './colors.js';
+import { tagColor, firstTag, textOn, NO_TAG_COLOR, assignTagColors } from './colors.js';
 import {
   syncNow, startAutoSync, onStatus, status as syncStatus, refreshPending, onDataChanged,
   notifyDataChanged, resetSyncCursor, deletePhoto
@@ -91,6 +91,7 @@ function confirmDialog(text, okLabel = 'OK', danger = false) {
 async function loadPins() {
   const all = await db.getAll('pins');
   state.pins = all.filter((p) => !p.deleted);
+  assignTagColors(state.pins);
   renderAll();
 }
 
