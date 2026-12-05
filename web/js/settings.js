@@ -22,8 +22,13 @@ const DEFAULTS = {
   tileAttribution: TILE_PRESETS.osm.attribution,
   tileMaxNativeZoom: TILE_PRESETS.osm.maxNativeZoom,
   tileMaxDownloadZoom: TILE_PRESETS.osm.maxDownloadZoom,
-  welcomed: false
+  welcomed: false,
+  activeEvent: '',      // '' = alle, NO_EVENT = ohne Veranstaltung, sonst Name
+  knownEvents: [],      // lokal angelegte Veranstaltungen (auch ohne Pins)
+  hiddenLabels: []      // ausgeblendete erste Labels ('' = ohne Label)
 };
+
+export const NO_EVENT = '__ohne_veranstaltung__';
 
 let cache = null;
 const listeners = new Set();

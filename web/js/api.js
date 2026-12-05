@@ -16,7 +16,8 @@ const MESSAGES = {
   network: 'Keine Verbindung zum Server.',
   timeout: 'Server antwortet nicht (Zeitüberschreitung).',
   invalid_response: 'Ungültige Server-Antwort. Ist die Web-App für „Jeder“ freigegeben?',
-  not_configured: 'Keine Gruppe eingerichtet.'
+  not_configured: 'Keine Gruppe eingerichtet.',
+  outdated_backend: 'Backend-Skript ist veraltet: Code.gs im Apps Script aktualisieren und als neue Version bereitstellen (siehe README).'
 };
 
 export function errorMessage(err) {

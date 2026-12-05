@@ -280,6 +280,144 @@ await step('A löscht, B sieht den Pin nicht mehr', async () => {
   assert.match(await B.page.textContent('#pin-list'), /Noch keine Pins/);
 });
 
+async function createPin(page, { title, tags = '' }) {
+  await page.click('#fab-add');
+  await page.fill('#f-title', title);
+  if (tags) await page.fill('#f-tag-input', tags);
+  await page.waitForFunction(() => /\d+\.\d{6}/.test(document.querySelector('#f-pos').textContent));
+  await page.click('[data-a="save"]');
+  await page.waitForSelector('#f-title', { state: 'detached' });
+}
+async function chooseEvent(page, label) {
+  await page.click('#event-btn');
+  await page.click(`.event-row:has-text("${label}")`);
+  await page.waitForFunction((l) => document.querySelector('#event-name').textContent === l, label);
+}
+const rowByTitle = (t) => srv.rows().find((r) => r.title === t);
+
+await step('Veranstaltung anlegen: neue Pins landen darin, Farbe nach erstem Label', async () => {
+  const p = A.page;
+  await p.click('.tabbar button[data-view="map"]');
+  await p.click('#event-btn');
+  await p.fill('#ev-new', 'Leviathan 2026');
+  await p.click('.dialog [data-a="create"]');
+  assert.equal(await p.textContent('#event-name'), 'Leviathan 2026');
+  await createPin(p, { title: 'Kiste Nord', tags: 'Truhe, Wald' });
+  await createPin(p, { title: 'Brief Süd', tags: 'Brief' });
+  await createPin(p, { title: 'Ohne Label' });
+  await waitFor(() => ['Kiste Nord', 'Brief Süd', 'Ohne Label'].every((t) => rowByTitle(t)?.events === 'Leviathan 2026'));
+  const colors = await p.evaluate(async () => {
+    const c = await import('./js/colors.js');
+    const rgb = (hex) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
+    const got = (t) => document.querySelector(`.leaflet-marker-icon[title="${t}"] .pin-dot`).style.background;
+    return {
+      kiste: [got('Kiste Nord'), rgb(c.tagColor('truhe'))],
+      brief: [got('Brief Süd'), rgb(c.tagColor('brief'))],
+      ohne: [got('Ohne Label'), rgb(c.NO_TAG_COLOR)]
+    };
+  });
+  for (const [k, [got, want]] of Object.entries(colors)) assert.equal(got, want, `Farbe ${k}`);
+  if (shots) await p.screenshot({ path: path.join(shots, '6-karte-farben.png') });
+});
+
+await step('Legende blendet Labels auf Karte und Liste aus', async () => {
+  const p = A.page;
+  const markers = () => p.$$eval('.leaflet-marker-icon', (m) => m.length);
+  assert.equal(await markers(), 3);
+  await p.click('#map-legend [data-legend="truhe"]');
+  assert.equal(await markers(), 2);
+  await p.click('#map-legend [data-legend=""]');
+  assert.equal(await markers(), 1);
+  assert.match(await p.textContent('#map-filter-note'), /1 von 3/);
+  if (shots) await p.screenshot({ path: path.join(shots, '7-legende.png') });
+  assert.equal((await cardTitles(p)).length, 1);
+  assert.match(await p.textContent('#hidden-note'), /truhe/);
+  await p.click('#hidden-note');
+  assert.equal((await cardTitles(p)).length, 3);
+  await p.click('.tabbar button[data-view="map"]');
+  assert.equal(await markers(), 3);
+});
+
+await step('Mehrfachauswahl: Veranstaltung zuordnen, entfernen, löschen', async () => {
+  const p = B.page;
+  await syncViaPill(p);
+  assert.equal((await cardTitles(p)).length, 3); // B sieht "Alle"
+  await p.click('#btn-select');
+  await p.click('#select-bar [data-sel="all"]');
+  assert.equal(await p.textContent('#sel-count'), '3 ausgewählt');
+  await p.click('[data-bulk="event-add"]');
+  await p.fill('#choose-input', 'Leviathan 2027');
+  await p.click('.dialog [data-a="ok"]');
+  await waitFor(() => ['Kiste Nord', 'Brief Süd', 'Ohne Label'].every((t) => rowByTitle(t)?.events === 'Leviathan 2026, Leviathan 2027'));
+  await p.click('#select-bar [data-sel="done"]');
+
+  await chooseEvent(p, 'Leviathan 2027');
+  assert.equal((await cardTitles(p)).length, 3);
+  await p.click('#btn-select');
+  await p.click('.card:has-text("Brief Süd")');
+  if (shots) await p.screenshot({ path: path.join(shots, '8-auswahl.png') });
+  await p.click('[data-bulk="event-remove"]');
+  await p.click('.dialog [data-a="yes"]');
+  await waitFor(() => rowByTitle('Brief Süd').events === 'Leviathan 2026');
+  assert.deepEqual((await cardTitles(p)).sort(), ['Kiste Nord', 'Ohne Label']);
+
+  await p.click('#select-bar [data-sel="all"]');
+  await p.click('[data-bulk="delete"]');
+  await p.click('.dialog [data-a="yes"]');
+  await waitFor(() => rowByTitle('Kiste Nord').deleted === '1' && rowByTitle('Ohne Label').deleted === '1');
+  assert.equal(rowByTitle('Brief Süd').deleted, '');
+  await p.click('#select-bar [data-sel="done"]');
+  assert.match(await p.textContent('#pin-list'), /Keine Pins in „Leviathan 2027“/);
+
+  await syncViaPill(A.page);
+  assert.deepEqual(await cardTitles(A.page), ['Brief Süd']);
+});
+
+await step('Editor: Label nach vorne holen ändert die Farbe, Schreibweise der Veranstaltung wird vereinheitlicht', async () => {
+  const p = A.page;
+  await createPin(p, { title: 'Reihenfolge', tags: 'wald, truhe' });
+  await waitFor(() => rowByTitle('Reihenfolge')?.events === 'Leviathan 2026');
+  await p.click('.card:has-text("Reihenfolge")');
+  await p.click('[data-a="edit"]');
+  await p.click('#f-tags [data-first-tag="truhe"]');
+  await p.click('#f-events [data-remove-event="Leviathan 2026"]');
+  await p.fill('#f-event-input', 'LEVIATHAN  2026');
+  await p.click('[data-a="add-event"]');
+  assert.equal(await p.textContent('#f-events .chip-main'), 'Leviathan 2026');
+  if (shots) await p.screenshot({ path: path.join(shots, '9-editor-labels.png') });
+  await p.click('[data-a="save"]');
+  await waitFor(() => rowByTitle('Reihenfolge').tags === 'truhe, wald');
+  assert.equal(rowByTitle('Reihenfolge').events, 'Leviathan 2026');
+  await closeAllOverlays(p);
+  await p.click('.tabbar button[data-view="map"]');
+  const bg = await p.$eval('.leaflet-marker-icon[title="Reihenfolge"] .pin-dot', (e) => e.style.background);
+  const want = await p.evaluate(async () => {
+    const hex = (await import('./js/colors.js')).tagColor('truhe');
+    return `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
+  });
+  assert.equal(bg, want);
+  assert.deepEqual((await cardTitles(p)).sort(), ['Brief Süd', 'Reihenfolge']);
+});
+
+await step('Veraltetes Backend: App synchronisiert nicht und zeigt Hinweis', async () => {
+  srv.gas.context.API_VERSION = 1;
+  const before = srv.rows().length;
+  const C = await browser.newContext({ geolocation: { latitude: 50, longitude: 8, accuracy: 8 }, permissions: ['geolocation'] });
+  const page = await C.newPage();
+  await page.goto(`${srv.webUrl}#join=${invite}`);
+  await page.fill('#w-name', 'Cleo');
+  await page.click('.dialog [data-a="ok"]');
+  await waitPill(page, /^Sync-Fehler$/);
+  assert.match(await page.getAttribute('#sync-pill', 'title'), /veraltet/);
+  await createPin(page, { title: 'Darf nicht hoch' });
+  await page.waitForTimeout(1500);
+  assert.equal(srv.rows().length, before);
+  srv.gas.context.API_VERSION = 2;
+  await syncViaPill(page);
+  await waitFor(() => !!rowByTitle('Darf nicht hoch'));
+  await C.close();
+});
+
 await step('keine JavaScript-Fehler in der Konsole', async () => {
   for (const u of users) assert.deepEqual(u.errors, [], `${u.name}: ${u.errors.join('\n')}`);
 });

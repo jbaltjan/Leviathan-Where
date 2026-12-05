@@ -2,6 +2,7 @@
 // Leaflet-Karten: Hauptkarte mit Pins und eine Auswahlkarte zum Setzen einer Position.
 import { getSettings } from './settings.js';
 import { esc } from './util.js';
+import { pinColor } from './colors.js';
 
 const VIEW_KEY = 'lw-map-view';
 const TRANSPARENT = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
@@ -66,7 +67,7 @@ export class MainMap {
     for (const p of pins) {
       const icon = L.divIcon({
         className: 'pin-icon',
-        html: `<div class="pin-dot${p.dirty ? ' pin-dirty' : ''}"></div>`,
+        html: `<div class="pin-dot${p.dirty ? ' pin-dirty' : ''}" style="background:${pinColor(p)}"></div>`,
         iconSize: [26, 26],
         iconAnchor: [13, 26]
       });

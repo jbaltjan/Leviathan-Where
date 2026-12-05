@@ -8,6 +8,7 @@ import { blobToBase64, base64ToBytes } from './util.js';
 import { makeThumb, dropCachedUrl } from './photos.js';
 
 const LOCAL_FIELDS = ['dirty'];
+const REQUIRED_API = 2; // Backend muss das Feld "events" kennen
 const listeners = new Set();
 let running = null;
 
@@ -123,7 +124,17 @@ async function downloadMissingPhotos() {
   return changed;
 }
 
+async function ensureBackendVersion() {
+  if ((await db.getMeta('apiVersion', 0)) >= REQUIRED_API) return;
+  const res = await call('ping', {}, 20000);
+  if ((res.version || 0) < REQUIRED_API) throw new ApiError('outdated_backend');
+  await db.setMeta('apiVersion', res.version);
+}
+
 async function doSync() {
+  // 0. Mit einem veralteten Backend nicht synchronisieren (es würde Felder verwerfen).
+  await ensureBackendVersion();
+
   // 1. Fotos zuerst hochladen, damit andere sie direkt laden können.
   await uploadPendingPhotos();
 
@@ -132,6 +143,7 @@ async function doSync() {
   const dirty = all.filter((p) => p.dirty);
   const since = await db.getMeta('lastSync', 0);
   const res = await call('sync', { since, changes: dirty.map(toServer) }, 60000);
+  if ((res.version || 0) < REQUIRED_API) await db.setMeta('apiVersion', 0);
 
   for (const d of dirty) {
     const cur = await db.get('pins', d.id);
@@ -161,7 +173,7 @@ async function doSync() {
 
 function sameJson(a, b) {
   const norm = (p) => JSON.stringify({
-    title: p.title, description: p.description, tags: p.tags, lat: p.lat, lng: p.lng,
+    title: p.title, description: p.description, tags: p.tags, events: p.events || [], lat: p.lat, lng: p.lng,
     accuracy: p.accuracy ?? null, photos: p.photos, deleted: !!p.deleted, updatedBy: p.updatedBy
   });
   return norm(a) === norm(b);
@@ -201,6 +213,7 @@ export function syncNow() {
 /** Vollständig neu vom Server laden (lokale ungesyncte Änderungen bleiben erhalten). */
 export async function resetSyncCursor() {
   await db.setMeta('lastSync', 0);
+  await db.setMeta('apiVersion', 0);
 }
 
 let timer = null;

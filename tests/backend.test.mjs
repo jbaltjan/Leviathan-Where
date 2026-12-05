@@ -133,4 +133,36 @@ test('eigene Zusatzspalten bleiben erhalten', () => {
   assert.equal(post({ action: 'sync', key, since: 0, changes: [] }).pins.find((x) => x.id === 'aaaaaaaa-1').title, 'noch neuer');
 });
 
+test('Veranstaltungen werden gespeichert, alte Apps überschreiben sie nicht', () => {
+  let res = post({ action: 'sync', key, since: 0, changes: [pin('iiiiiiii-9', { events: ['Leviathan 2026', 'Test, mit Komma'], updatedAt: 10 })] });
+  assert.equal(res.version, 2);
+  assert.deepEqual(res.pins.find((x) => x.id === 'iiiiiiii-9').events, ['Leviathan 2026', 'Test mit Komma']);
+  // ältere App-Version schickt kein "events"-Feld -> Zuordnung bleibt erhalten
+  const old = pin('iiiiiiii-9', { title: 'von alter App', updatedAt: 11 });
+  delete old.events;
+  res = post({ action: 'sync', key, since: 0, changes: [old] });
+  const p = res.pins.find((x) => x.id === 'iiiiiiii-9');
+  assert.equal(p.title, 'von alter App');
+  assert.deepEqual(p.events, ['Leviathan 2026', 'Test mit Komma']);
+  // leere Liste entfernt die Zuordnung bewusst
+  res = post({ action: 'sync', key, since: 0, changes: [pin('iiiiiiii-9', { events: [], updatedAt: 12 })] });
+  assert.deepEqual(res.pins.find((x) => x.id === 'iiiiiiii-9').events, []);
+  assert.equal(post({ action: 'ping', key }).version, 2);
+});
+
+test('fehlende Spalte "events" wird in bestehender Tabelle ergänzt', () => {
+  const g = loadAppsScript({ maxRows: 3 });
+  g.context.setup();
+  const sh = g.sheets.get('Pins');
+  // Tabelle wie von Version 1 angelegt: ohne Spalte "events"
+  const head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+  const col = head.indexOf('events') + 1;
+  sh.getRange(1, col, 1, 1).setValues([['']]);
+  const k = g.props.get('GROUP_KEY');
+  const r = JSON.parse(g.context.doPost({ postData: { contents: JSON.stringify({ action: 'sync', key: k, since: 0, changes: [pin('jjjjjjjj-10', { events: ['A'] })] }) } }).getContent());
+  assert.deepEqual(r.pins[0].events, ['A']);
+  const head2 = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+  assert.ok(head2.includes('events'));
+});
+
 console.log(`\n${passed} Backend-Tests bestanden.`);

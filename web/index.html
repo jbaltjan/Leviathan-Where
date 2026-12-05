@@ -18,7 +18,10 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">Leviathan Where</div>
+    <button id="event-btn" class="event-btn" aria-label="Veranstaltung wählen">
+      <span class="event-label">Veranstaltung</span>
+      <span id="event-name" class="event-name">Alle</span>
+    </button>
     <button id="sync-pill" class="pill">…</button>
   </header>
 
@@ -31,6 +34,7 @@
         <button id="btn-locate" class="map-btn" title="Mein Standort" aria-label="Mein Standort">◎</button>
         <button id="btn-offline" class="map-btn" title="Ausschnitt offline speichern" aria-label="Ausschnitt offline speichern">⤓</button>
       </div>
+      <div id="map-legend" class="map-legend hidden"></div>
       <button id="map-filter-note" class="filter-note hidden"></button>
     </section>
 
@@ -43,8 +47,16 @@
             <option value="updated">Neueste</option>
             <option value="title">A–Z</option>
           </select>
+          <button id="btn-select" class="btn small">Auswählen</button>
         </div>
         <div id="tag-filter" class="chips small"></div>
+        <button id="hidden-note" class="hidden-note hidden"></button>
+        <div id="select-bar" class="select-bar hidden">
+          <span id="sel-count">0 ausgewählt</span>
+          <button class="btn small" data-sel="all">Alle</button>
+          <button class="btn small" data-sel="none">Keine</button>
+          <button class="btn small primary" data-sel="done">Fertig</button>
+        </div>
       </div>
       <div id="pin-list"></div>
     </section>
@@ -111,6 +123,12 @@
     </section>
 
     <button id="fab-add" class="fab" aria-label="Neuen Pin anlegen">+</button>
+    <div id="sel-actions" class="sel-actions hidden">
+      <button class="btn small" data-bulk="event-add">＋ Veranstaltung</button>
+      <button class="btn small" data-bulk="event-remove" id="bulk-event-remove">－ aus Veranstaltung</button>
+      <button class="btn small" data-bulk="label-add">＋ Label</button>
+      <button class="btn small danger" data-bulk="delete">Löschen</button>
+    </div>
   </main>
 
   <nav class="tabbar">

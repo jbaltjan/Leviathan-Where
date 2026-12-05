@@ -11,9 +11,9 @@
 var SHEET_NAME = 'Pins';
 var HEADERS = [
   'id', 'title', 'description', 'tags', 'lat', 'lng', 'accuracy', 'photos',
-  'createdBy', 'createdAt', 'updatedBy', 'updatedAt', 'deleted', 'serverTime', 'maps'
+  'createdBy', 'createdAt', 'updatedBy', 'updatedAt', 'deleted', 'serverTime', 'maps', 'events'
 ];
-var API_VERSION = 1;
+var API_VERSION = 2;
 var MAX_PHOTO_BYTES = 8 * 1024 * 1024;
 var ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 
@@ -183,7 +183,7 @@ function handleSync_(req) {
       if (!p.id) continue;
       if (p.serverTime >= since || touched[p.id]) out.push(p);
     }
-    return { ok: true, serverNow: now, pins: out };
+    return { ok: true, version: API_VERSION, serverNow: now, pins: out };
   } finally {
     lock.releaseLock();
   }
@@ -197,12 +197,17 @@ function sanitizePin_(p) {
   if (!isFinite(lat) || !isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
   var tags = Array.isArray(p.tags) ? p.tags : [];
   var photos = Array.isArray(p.photos) ? p.photos : [];
+  var cleanList = function (list, max, count) {
+    return list.map(function (t) { return str_(t, max).replace(/,/g, ' ').replace(/\s+/g, ' ').trim(); })
+      .filter(function (t) { return t; }).slice(0, count);
+  };
   return {
     id: id,
     title: str_(p.title, 200),
     description: str_(p.description, 5000),
-    tags: tags.map(function (t) { return str_(t, 50).replace(/,/g, ' ').trim(); })
-      .filter(function (t) { return t; }).slice(0, 30),
+    tags: cleanList(tags, 50, 30),
+    // null = Feld fehlt (ältere App-Version) -> vorhandene Zuordnung nicht überschreiben
+    events: Array.isArray(p.events) ? cleanList(p.events, 80, 30) : null,
     lat: lat,
     lng: lng,
     accuracy: isFinite(Number(p.accuracy)) ? Math.round(Number(p.accuracy) * 10) / 10 : '',
@@ -231,6 +236,7 @@ function writePinToRow_(row, cols, pin, serverTime) {
   set_(row, cols.deleted, pin.deleted ? '1' : '');
   set_(row, cols.serverTime, String(serverTime));
   set_(row, cols.maps, 'https://www.google.com/maps?q=' + pin.lat + ',' + pin.lng);
+  if (pin.events !== null) set_(row, cols.events, pin.events.join(', '));
 }
 
 function rowToPin_(row, cols) {
@@ -254,6 +260,7 @@ function rowToPin_(row, cols) {
     title: get('title'),
     description: get('description'),
     tags: splitList_(get('tags')),
+    events: splitList_(get('events')),
     lat: num('lat'),
     lng: num('lng'),
     accuracy: acc === '' ? null : num('accuracy'),

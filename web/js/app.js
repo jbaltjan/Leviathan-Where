@@ -4,8 +4,9 @@ import { call, errorMessage } from './api.js';
 import { MainMap, PickerMap } from './map.js';
 import { processImageFile, cachedUrl, dropCachedUrl } from './photos.js';
 import {
-  getSettings, saveSettings, isConfigured, makeInviteLink, parseInvite, TILE_PRESETS
+  getSettings, saveSettings, isConfigured, makeInviteLink, parseInvite, TILE_PRESETS, NO_EVENT
 } from './settings.js';
+import { tagColor, firstTag, textOn, NO_TAG_COLOR } from './colors.js';
 import {
   syncNow, startAutoSync, onStatus, status as syncStatus, refreshPending, onDataChanged,
   notifyDataChanged, resetSyncCursor, deletePhoto
@@ -14,8 +15,8 @@ import {
   countTiles, tilesForBounds, downloadTiles, tileCacheStats, clearTileCache, MAX_TILES_PER_DOWNLOAD
 } from './tiles.js';
 import {
-  uuid, esc, normalizeTag, normalizeTags, formatDateTime, formatTime, formatDistance, formatBytes,
-  formatCoord, debounce
+  uuid, esc, normalizeTag, normalizeTags, normalizeEvent, normalizeEvents, sameEvent, formatDateTime,
+  formatTime, formatDistance, formatBytes, formatCoord, debounce
 } from './util.js';
 import { BUILD } from './version.js';
 
@@ -25,7 +26,8 @@ const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const state = {
   pins: [],                 // nicht gelöschte Pins
   view: 'map',
-  filter: { q: '', tags: new Set(), sort: 'distance' }
+  filter: { q: '', tags: new Set(), sort: 'distance' },
+  selected: null            // Set mit Pin-IDs im Auswahlmodus, sonst null
 };
 
 let mainMap = null;
@@ -92,17 +94,73 @@ async function loadPins() {
   renderAll();
 }
 
+function activeEvent() {
+  return getSettings().activeEvent || '';
+}
+
+function eventLabel(ev) {
+  if (!ev) return 'Alle';
+  return ev === NO_EVENT ? 'Ohne Veranstaltung' : ev;
+}
+
+/** Pin gehört zur oben gewählten Veranstaltung. */
+function inActiveEvent(p) {
+  const ev = activeEvent();
+  if (!ev) return true;
+  const list = p.events || [];
+  if (ev === NO_EVENT) return list.length === 0;
+  return list.some((e) => sameEvent(e, ev));
+}
+
+function scopePins() {
+  return state.pins.filter(inActiveEvent);
+}
+
+function labelVisible(p) {
+  return !getSettings().hiddenLabels.includes(firstTag(p));
+}
+
+/** Was auf Karte und Liste angezeigt wird: Veranstaltung + Suche/Label-Filter + Legende. */
+function visiblePins() {
+  return scopePins().filter((p) => pinMatches(p) && labelVisible(p));
+}
+
+/** Alle Veranstaltungen (aus Pins + lokal angelegte), neueste zuerst. */
+function allEvents() {
+  const map = new Map();
+  const add = (name, pin) => {
+    const k = name.toLowerCase();
+    let e = map.get(k);
+    if (!e) { e = { name, count: 0, latest: 0 }; map.set(k, e); }
+    if (pin) { e.count++; e.latest = Math.max(e.latest, pin.createdAt || 0); }
+  };
+  for (const n of getSettings().knownEvents) add(n, null);
+  for (const p of state.pins) for (const n of p.events || []) add(n, p);
+  // frisch angelegte (noch leere) zuerst, dann nach neuestem Pin
+  return [...map.values()].sort((a, b) =>
+    (b.count === 0) - (a.count === 0) || b.latest - a.latest || a.name.localeCompare(b.name, 'de'));
+}
+
+function tagChips(tags, small = false) {
+  if (!tags || !tags.length) return '';
+  return `<div class="chips${small ? ' small' : ''}">${tags.map((t, i) => {
+    if (i > 0) return `<span class="chip">${esc(t)}</span>`;
+    const c = tagColor(t);
+    return `<span class="chip" style="background:${c};border-color:${c};color:${textOn(c)}">${esc(t)}</span>`;
+  }).join('')}</div>`;
+}
+
 function pinMatches(p) {
   const { q, tags } = state.filter;
   for (const t of tags) if (!(p.tags || []).includes(t)) return false;
   if (!q) return true;
-  const hay = [p.title, p.description, (p.tags || []).join(' '), p.createdBy, p.updatedBy]
+  const hay = [p.title, p.description, (p.tags || []).join(' '), (p.events || []).join(' '), p.createdBy, p.updatedBy]
     .join(' ').toLowerCase();
   return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
 }
 
 function filteredPins() {
-  const list = state.pins.filter(pinMatches);
+  const list = visiblePins();
   const fix = geo.lastFix();
   if (state.filter.sort === 'distance' && fix) {
     const d = (p) => geo.distance(fix.lat, fix.lng, p.lat, p.lng);
@@ -115,9 +173,9 @@ function filteredPins() {
   return list;
 }
 
-function allTags() {
+function allTags(pins = state.pins) {
   const count = new Map();
-  for (const p of state.pins) for (const t of p.tags || []) count.set(t, (count.get(t) || 0) + 1);
+  for (const p of pins) for (const t of p.tags || []) count.set(t, (count.get(t) || 0) + 1);
   return [...count.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'de')).map((e) => e[0]);
 }
 
@@ -128,7 +186,7 @@ async function thumbUrl(photoId) {
 }
 
 function filterActive() {
-  return !!state.filter.q || state.filter.tags.size > 0;
+  return !!state.filter.q || state.filter.tags.size > 0 || getSettings().hiddenLabels.length > 0;
 }
 
 /* ================================================================== */
@@ -136,22 +194,64 @@ function filterActive() {
 /* ================================================================== */
 
 function renderAll() {
+  $('#event-name').textContent = eventLabel(activeEvent());
   renderMap();
+  renderLegend();
   renderList();
   renderTagFilter();
+  renderHiddenNote();
 }
 
 function renderMap() {
   if (!mainMap) return;
-  const list = state.pins.filter(pinMatches);
+  const list = visiblePins();
   mainMap.setPins(list);
   const note = $('#map-filter-note');
   if (filterActive()) {
-    note.textContent = `Filter aktiv: ${list.length} von ${state.pins.length} Pins`;
+    note.textContent = `Filter: ${list.length} von ${scopePins().length} Pins`;
     note.classList.remove('hidden');
   } else {
     note.classList.add('hidden');
   }
+}
+
+/** Legende auf der Karte: erstes Label = Farbe; antippen blendet diese Pins aus/ein. */
+function renderLegend() {
+  const el = $('#map-legend');
+  const base = scopePins().filter(pinMatches);
+  const counts = new Map();
+  for (const p of base) counts.set(firstTag(p), (counts.get(firstTag(p)) || 0) + 1);
+  if (!counts.size) { el.classList.add('hidden'); return; }
+  const hidden = getSettings().hiddenLabels;
+  const open = localStorage.getItem('lw-legend-open') !== '0';
+  const off = [...counts.keys()].filter((t) => hidden.includes(t)).length;
+  const entries = [...counts.entries()].sort((a, b) =>
+    (a[0] === '') - (b[0] === '') || b[1] - a[1] || a[0].localeCompare(b[0], 'de'));
+  el.classList.remove('hidden');
+  el.innerHTML = `<button class="legend-head" data-legend-toggle>Labels${off ? ` · ${off} aus` : ''} ${open ? '▴' : '▾'}</button>` +
+    (open ? `<div class="legend-items">${entries.map(([t, n]) => `
+      <button class="legend-item${hidden.includes(t) ? ' off' : ''}" data-legend="${esc(t)}">
+        <span class="dot" style="background:${t ? tagColor(t) : NO_TAG_COLOR}"></span>
+        <span class="legend-name">${t ? esc(t) : '<i>ohne Label</i>'}</span><span class="n">${n}</span>
+      </button>`).join('')}
+      ${off ? '<button class="legend-item all" data-legend-all>Alle zeigen</button>' : ''}</div>` : '');
+}
+
+function renderHiddenNote() {
+  const hidden = getSettings().hiddenLabels;
+  const el = $('#hidden-note');
+  el.classList.toggle('hidden', !hidden.length);
+  el.textContent = hidden.length
+    ? `Ausgeblendet: ${hidden.map((h) => h || 'ohne Label').join(', ')} · alle zeigen`
+    : '';
+}
+
+function toggleLabel(t) {
+  const hidden = [...getSettings().hiddenLabels];
+  const i = hidden.indexOf(t);
+  if (i >= 0) hidden.splice(i, 1); else hidden.push(t);
+  saveSettings({ hiddenLabels: hidden });
+  renderAll();
 }
 
 let listRenderSeq = 0;
@@ -160,8 +260,19 @@ async function renderList() {
   const list = filteredPins();
   const fix = geo.lastFix();
   const el = $('#pin-list');
+  const sel = state.selected;
+  if (sel) {
+    const ids = new Set(list.map((p) => p.id));
+    for (const id of [...sel]) if (!ids.has(id)) sel.delete(id);
+    renderSelection();
+  }
   if (!state.pins.length) {
     el.innerHTML = `<p class="empty">Noch keine Pins. Tippe auf <b>+</b>, um ein Versteck zu markieren.</p>`;
+    return;
+  }
+  if (!scopePins().length) {
+    el.innerHTML = `<p class="empty">Keine Pins in „${esc(eventLabel(activeEvent()))}“.<br>
+      Neue Pins landen automatisch hier. Vorhandene Pins: oben auf „Alle“ wechseln, <b>Auswählen</b> und „＋ Veranstaltung“.</p>`;
     return;
   }
   if (!list.length) {
@@ -171,13 +282,15 @@ async function renderList() {
   const items = await Promise.all(list.map(async (p) => {
     const url = await thumbUrl((p.photos || [])[0]);
     const dist = fix ? formatDistance(geo.distance(fix.lat, fix.lng, p.lat, p.lng)) : '';
+    const isSel = sel && sel.has(p.id);
     return `
-      <article class="card" data-id="${esc(p.id)}">
-        ${url ? `<img class="thumb" src="${url}" alt="">` : `<div class="thumb placeholder">📍</div>`}
+      <article class="card${sel ? ' selectable' : ''}${isSel ? ' selected' : ''}" data-id="${esc(p.id)}">
+        ${sel ? `<div class="check" aria-hidden="true">${isSel ? '✓' : ''}</div>` : ''}
+        ${url ? `<img class="thumb" src="${url}" alt="">` : `<div class="thumb placeholder" style="color:${p.tags?.length ? tagColor(p.tags[0]) : NO_TAG_COLOR}">●</div>`}
         <div class="card-body">
           <h3>${esc(p.title || 'Ohne Titel')}${p.dirty ? ' <span class="badge" title="Noch nicht synchronisiert">●</span>' : ''}</h3>
           <p class="meta">${[dist, esc(p.createdBy || ''), formatDateTime(p.updatedAt)].filter(Boolean).join(' · ')}</p>
-          ${(p.tags || []).length ? `<div class="chips small">${p.tags.map((t) => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}
+          ${tagChips(p.tags, true)}
         </div>
       </article>`;
   }));
@@ -186,10 +299,210 @@ async function renderList() {
 }
 
 function renderTagFilter() {
-  const tags = allTags();
+  const tags = allTags(scopePins());
   for (const t of [...state.filter.tags]) if (!tags.includes(t)) state.filter.tags.delete(t);
   $('#tag-filter').innerHTML = tags.map((t) =>
-    `<button class="chip ${state.filter.tags.has(t) ? 'on' : ''}" data-tag="${esc(t)}">${esc(t)}</button>`).join('');
+    `<button class="chip ${state.filter.tags.has(t) ? 'on' : ''}" data-tag="${esc(t)}"><span class="dot" style="background:${tagColor(t)}"></span>${esc(t)}</button>`).join('');
+}
+
+/* ================================================================== */
+/* Veranstaltungen                                                    */
+/* ================================================================== */
+
+function openEventPicker() {
+  const el = openOverlay(`
+    <div class="dialog">
+      <h3>Veranstaltung</h3>
+      <p class="hint">Neue Pins werden der gewählten Veranstaltung zugeordnet, Pins anderer Veranstaltungen sind ausgeblendet.</p>
+      <div class="event-list" id="ev-list"></div>
+      <div class="row">
+        <input id="ev-new" placeholder="Neue Veranstaltung" maxlength="80">
+        <button class="btn primary" data-a="create">Anlegen</button>
+      </div>
+      <div class="row end"><button class="btn" data-a="close">Schließen</button></div>
+    </div>`, { className: 'center' });
+
+  function render() {
+    const cur = activeEvent();
+    const known = getSettings().knownEvents;
+    const row = (value, label, count, forget = false) => `
+      <div class="event-row-wrap">
+        <button class="event-row${(cur === value || (value && value !== NO_EVENT && cur && sameEvent(cur, value))) ? ' on' : ''}" data-ev="${esc(value)}">
+          <span class="event-row-name">${label}</span><span class="n">${count}</span>
+        </button>
+        ${forget ? `<button class="icon-btn" data-forget="${esc(value)}" aria-label="Veranstaltung entfernen">✕</button>` : ''}
+      </div>`;
+    $('#ev-list', el).innerHTML = [
+      row('', '<b>Alle Pins</b>', state.pins.length),
+      ...allEvents().map((e) => row(e.name, esc(e.name), e.count, e.count === 0 && known.some((k) => sameEvent(k, e.name)))),
+      row(NO_EVENT, '<i>Ohne Veranstaltung</i>', state.pins.filter((p) => !(p.events || []).length).length)
+    ].join('');
+  }
+
+  function choose(value) {
+    saveSettings({ activeEvent: value });
+    state.filter.tags.clear();
+    closeOverlay();
+    renderAll();
+    toast(value ? `Veranstaltung: ${eventLabel(value)}` : 'Alle Pins');
+  }
+
+  el.addEventListener('click', (e) => {
+    const forget = e.target.closest('[data-forget]')?.dataset.forget;
+    if (forget !== undefined) {
+      saveSettings({ knownEvents: getSettings().knownEvents.filter((k) => !sameEvent(k, forget)) });
+      if (sameEvent(activeEvent(), forget)) saveSettings({ activeEvent: '' });
+      render();
+      renderAll();
+      return;
+    }
+    const ev = e.target.closest('[data-ev]')?.dataset.ev;
+    if (ev !== undefined) return choose(ev);
+    const a = e.target.closest('[data-a]')?.dataset.a;
+    if (a === 'close') closeOverlay();
+    if (a === 'create') {
+      const name = normalizeEvent($('#ev-new', el).value);
+      if (!name) return toast('Namen eingeben');
+      const existing = allEvents().find((x) => sameEvent(x.name, name));
+      if (!existing) saveSettings({ knownEvents: [...getSettings().knownEvents, name] });
+      choose(existing ? existing.name : name);
+    }
+  });
+  $('#ev-new', el).addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') $('[data-a="create"]', el).click();
+  });
+  render();
+}
+
+/* ================================================================== */
+/* Mehrfachauswahl                                                    */
+/* ================================================================== */
+
+function setSelectMode(on) {
+  state.selected = on ? new Set() : null;
+  renderSelection();
+  renderList();
+}
+
+function renderSelection() {
+  const on = !!state.selected;
+  $('#select-bar').classList.toggle('hidden', !on);
+  $('#sel-actions').classList.toggle('hidden', !on || state.view !== 'list');
+  $('#btn-select').classList.toggle('hidden', on);
+  $('#fab-add').classList.toggle('hidden', on || state.view === 'settings');
+  if (!on) return;
+  const n = state.selected.size;
+  $('#sel-count').textContent = `${n} ausgewählt`;
+  const ev = activeEvent();
+  const rm = $('#bulk-event-remove');
+  rm.classList.toggle('hidden', !ev || ev === NO_EVENT);
+  rm.textContent = `－ aus „${ev}“`;
+  $$('#sel-actions [data-bulk]').forEach((b) => { b.disabled = n === 0; });
+}
+
+/** Ändert mehrere Pins; mutate() gibt den geänderten Pin oder null (keine Änderung) zurück. */
+async function bulkUpdate(ids, mutate) {
+  const name = getSettings().name || '';
+  const now = Date.now();
+  let changed = 0;
+  for (const id of ids) {
+    const p = await db.get('pins', id);
+    if (!p || p.deleted) continue;
+    const next = mutate({ ...p, tags: [...(p.tags || [])], events: [...(p.events || [])] });
+    if (!next) continue;
+    next.updatedAt = Math.max(now, (p.updatedAt || 0) + 1);
+    next.updatedBy = name;
+    next.dirty = true;
+    await db.put('pins', next);
+    changed++;
+  }
+  if (changed) afterLocalChange();
+  return changed;
+}
+
+/** Auswahl aus vorhandenen Werten oder neuer Eingabe. Liefert den Text oder null. */
+function chooseDialog({ title, hint = '', options, placeholder, okLabel }) {
+  return new Promise((resolve) => {
+    let result = null;
+    const el = openOverlay(`
+      <div class="dialog">
+        <h3>${esc(title)}</h3>
+        ${hint ? `<p class="hint">${esc(hint)}</p>` : ''}
+        <div class="chips">${options.map((o) => `<button class="chip" data-opt="${esc(o)}">${esc(o)}</button>`).join('')}</div>
+        <div class="row">
+          <input id="choose-input" placeholder="${esc(placeholder)}" maxlength="80">
+          <button class="btn primary" data-a="ok">${esc(okLabel)}</button>
+        </div>
+        <div class="row end"><button class="btn" data-a="cancel">Abbrechen</button></div>
+      </div>`, { className: 'center', onClose: () => resolve(result) });
+    el.addEventListener('click', (e) => {
+      const opt = e.target.closest('[data-opt]')?.dataset.opt;
+      const a = e.target.closest('[data-a]')?.dataset.a;
+      if (opt !== undefined) { result = opt; closeOverlay(); }
+      else if (a === 'ok') { result = $('#choose-input', el).value.trim() || null; closeOverlay(); }
+      else if (a === 'cancel') closeOverlay();
+    });
+  });
+}
+
+async function runBulk(action) {
+  const ids = [...(state.selected || [])];
+  if (!ids.length) return;
+  if (action === 'event-add') {
+    const raw = await chooseDialog({
+      title: `${ids.length} Pins einer Veranstaltung zuordnen`,
+      hint: 'Die Pins bleiben zusätzlich in ihren bisherigen Veranstaltungen.',
+      options: allEvents().map((e) => e.name), placeholder: 'Neue Veranstaltung', okLabel: 'Zuordnen'
+    });
+    const name = raw && normalizeEvent(raw);
+    if (!name) return;
+    const known = allEvents().map((e) => e.name);
+    const n = await bulkUpdate(ids, (p) => {
+      if (p.events.some((e) => sameEvent(e, name))) return null;
+      p.events = normalizeEvents([...p.events, name], known);
+      return p;
+    });
+    toast(`${n} Pins „${name}“ zugeordnet`);
+  }
+  if (action === 'event-remove') {
+    const ev = activeEvent();
+    if (!(await confirmDialog(`${ids.length} Pins aus „${ev}“ entfernen? Sie bleiben in anderen Veranstaltungen erhalten.`, 'Entfernen'))) return;
+    const n = await bulkUpdate(ids, (p) => {
+      const rest = p.events.filter((e) => !sameEvent(e, ev));
+      if (rest.length === p.events.length) return null;
+      p.events = rest;
+      return p;
+    });
+    toast(`${n} Pins aus „${ev}“ entfernt`);
+  }
+  if (action === 'label-add') {
+    const raw = await chooseDialog({
+      title: `Label zu ${ids.length} Pins hinzufügen`,
+      hint: 'Pins ohne Label bekommen damit auch ihre Farbe.',
+      options: allTags(), placeholder: 'Neues Label', okLabel: 'Hinzufügen'
+    });
+    const tag = raw && normalizeTag(raw);
+    if (!tag) return;
+    const n = await bulkUpdate(ids, (p) => {
+      if (p.tags.includes(tag)) return null;
+      p.tags = [...p.tags, tag];
+      return p;
+    });
+    toast(`Label „${tag}“ bei ${n} Pins ergänzt`);
+  }
+  if (action === 'delete') {
+    const ev = activeEvent();
+    const tip = ev && ev !== NO_EVENT ? ` Tipp: „－ aus „${ev}““ behält sie in anderen Veranstaltungen.` : '';
+    if (!(await confirmDialog(`${ids.length} Pins für alle und aus allen Veranstaltungen löschen?${tip}`, 'Löschen', true))) return;
+    for (const id of ids) {
+      const p = await db.get('pins', id);
+      if (p && !p.deleted) await deletePin(p, true);
+    }
+    afterLocalChange();
+    toast(`${ids.length} Pins gelöscht`);
+  }
+  state.selected?.clear();
+  renderSelection();
 }
 
 /* ================================================================== */
@@ -200,7 +513,8 @@ function showView(name) {
   state.view = name;
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${name}`));
   $$('.tabbar button').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
-  $('#fab-add').classList.toggle('hidden', name === 'settings');
+  if (name !== 'list' && state.selected) state.selected = null;
+  renderSelection();
   if (name === 'map') setTimeout(() => mainMap?.invalidate(), 0);
   if (name === 'list') renderList();
   if (name === 'settings') renderSettings();
@@ -241,7 +555,7 @@ function openDetail(id) {
       <div class="sheet-body">
         ${photos.length ? `<div class="gallery">${photos.join('')}</div>` : ''}
         ${p.description ? `<p class="desc">${esc(p.description)}</p>` : ''}
-        ${(p.tags || []).length ? `<div class="chips">${p.tags.map((t) => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}
+        ${tagChips(p.tags)}
         <div class="nav-box">
           <div class="arrow-wrap"><div class="arrow" id="nav-arrow">➤</div></div>
           <div>
@@ -251,6 +565,7 @@ function openDetail(id) {
           </div>
         </div>
         <dl class="facts">
+          <dt>Veranstaltungen</dt><dd>${(p.events || []).length ? p.events.map(esc).join(', ') : 'keine'}</dd>
           <dt>Koordinaten</dt><dd><button class="link" data-a="copy">${formatCoord(p.lat)}, ${formatCoord(p.lng)}</button></dd>
           <dt>GPS-Genauigkeit</dt><dd>${p.accuracy ? `± ${Math.round(p.accuracy)} m` : 'unbekannt / manuell gesetzt'}</dd>
           <dt>Erstellt</dt><dd>${esc(p.createdBy || '–')}, ${formatDateTime(p.createdAt)}</dd>
@@ -333,7 +648,7 @@ function openPhotoViewer(src) {
   el.addEventListener('click', () => closeOverlay());
 }
 
-async function deletePin(p) {
+async function deletePin(p, silent = false) {
   const updated = {
     ...p,
     deleted: true,
@@ -343,7 +658,7 @@ async function deletePin(p) {
   };
   await db.put('pins', updated);
   for (const pid of p.photos || []) await deletePhoto(pid);
-  afterLocalChange();
+  if (!silent) afterLocalChange();
 }
 
 function afterLocalChange() {
@@ -359,9 +674,13 @@ function afterLocalChange() {
 async function openEditor(existing = null) {
   const isNew = !existing;
   const s = getSettings();
+  const ev = activeEvent();
   const draft = existing
-    ? { ...existing, tags: [...(existing.tags || [])] }
-    : { id: uuid(), title: '', description: '', tags: [], lat: null, lng: null, accuracy: null, photos: [] };
+    ? { ...existing, tags: [...(existing.tags || [])], events: [...(existing.events || [])] }
+    : {
+      id: uuid(), title: '', description: '', tags: [], lat: null, lng: null, accuracy: null, photos: [],
+      events: ev && ev !== NO_EVENT ? [ev] : []
+    };
 
   // Fotos: vorhandene + neue (noch nicht gespeicherte)
   const photoItems = [];
@@ -385,13 +704,24 @@ async function openEditor(existing = null) {
         <label>Beschreibung<textarea id="f-desc" rows="4" maxlength="5000" placeholder="Wie findet man das Versteck?">${esc(draft.description)}</textarea></label>
 
         <div class="field">
-          <span class="label">Tags</span>
+          <span class="label">Labels</span>
           <div class="chips" id="f-tags"></div>
+          <p class="hint">Das erste Label bestimmt die Pin-Farbe. Ein Label antippen, um es nach vorne zu holen.</p>
           <div class="row">
-            <input id="f-tag-input" placeholder="Neuer Tag, Enter oder Komma" autocapitalize="off">
+            <input id="f-tag-input" placeholder="Neues Label, Enter oder Komma" autocapitalize="off">
             <button class="btn small" data-a="add-tag">+</button>
           </div>
           <div class="chips small suggestions" id="f-tag-suggest"></div>
+        </div>
+
+        <div class="field">
+          <span class="label">Veranstaltungen</span>
+          <div class="chips" id="f-events"></div>
+          <div class="row">
+            <input id="f-event-input" placeholder="Weitere Veranstaltung" maxlength="80">
+            <button class="btn small" data-a="add-event">+</button>
+          </div>
+          <div class="chips small suggestions" id="f-event-suggest"></div>
         </div>
 
         <div class="field">
@@ -422,10 +752,31 @@ async function openEditor(existing = null) {
 
   function renderTags() {
     tagBox.innerHTML = draft.tags.length
-      ? draft.tags.map((t) => `<button class="chip on" data-remove-tag="${esc(t)}">${esc(t)} ✕</button>`).join('')
-      : '<span class="hint">Keine Tags</span>';
+      ? draft.tags.map((t, i) => {
+        const c = tagColor(t);
+        const style = i === 0 ? ` style="background:${c};border-color:${c};color:${textOn(c)}"` : '';
+        return `<span class="chip tag-edit"${style}>
+          <button class="chip-main" data-first-tag="${esc(t)}">${i === 0 ? '● ' : ''}${esc(t)}</button>
+          <button class="chip-x" data-remove-tag="${esc(t)}" aria-label="Label ${esc(t)} entfernen">✕</button>
+        </span>`;
+      }).join('')
+      : '<span class="hint">Keine Labels (Pin wird grau)</span>';
     const sugg = allTags().filter((t) => !draft.tags.includes(t));
     suggestBox.innerHTML = sugg.slice(0, 30).map((t) => `<button class="chip" data-add-tag="${esc(t)}">+ ${esc(t)}</button>`).join('');
+  }
+
+  const evBox = $('#f-events', el), evInput = $('#f-event-input', el), evSuggest = $('#f-event-suggest', el);
+  function renderEvents() {
+    evBox.innerHTML = draft.events.length
+      ? draft.events.map((e) => `<span class="chip tag-edit"><span class="chip-main">${esc(e)}</span>
+          <button class="chip-x" data-remove-event="${esc(e)}" aria-label="Veranstaltung entfernen">✕</button></span>`).join('')
+      : '<span class="hint">Keiner Veranstaltung zugeordnet</span>';
+    const sugg = allEvents().map((x) => x.name).filter((n) => !draft.events.some((e) => sameEvent(e, n)));
+    evSuggest.innerHTML = sugg.slice(0, 20).map((n) => `<button class="chip" data-add-event="${esc(n)}">+ ${esc(n)}</button>`).join('');
+  }
+  function addEvent(name) {
+    draft.events = normalizeEvents([...draft.events, name], allEvents().map((x) => x.name));
+    renderEvents();
   }
 
   function addTagsFromInput() {
@@ -504,6 +855,7 @@ async function openEditor(existing = null) {
       title: $('#f-title', el).value.trim(),
       description: $('#f-desc', el).value.trim(),
       tags: normalizeTags(draft.tags),
+      events: normalizeEvents([...draft.events, evInput.value], allEvents().map((x) => x.name)),
       lat: Number(draft.lat.toFixed(7)),
       lng: Number(draft.lng.toFixed(7)),
       accuracy: draft.accuracy != null ? Math.round(draft.accuracy * 10) / 10 : null,
@@ -543,6 +895,13 @@ async function openEditor(existing = null) {
         renderPos();
       });
     }
+    if (a === 'add-event') { addEvent(evInput.value); evInput.value = ''; }
+    const rmEv = t.closest('[data-remove-event]')?.dataset.removeEvent;
+    if (rmEv !== undefined) { draft.events = draft.events.filter((x) => x !== rmEv); renderEvents(); }
+    const addEv = t.closest('[data-add-event]')?.dataset.addEvent;
+    if (addEv !== undefined) addEvent(addEv);
+    const first = t.closest('[data-first-tag]')?.dataset.firstTag;
+    if (first !== undefined) { draft.tags = [first, ...draft.tags.filter((x) => x !== first)]; renderTags(); }
     const rm = t.closest('[data-remove-tag]')?.dataset.removeTag;
     if (rm) { draft.tags = draft.tags.filter((x) => x !== rm); renderTags(); }
     const add = t.closest('[data-add-tag]')?.dataset.addTag;
@@ -563,7 +922,12 @@ async function openEditor(existing = null) {
   $('#f-cam', el).addEventListener('change', (e) => { addFiles([...e.target.files]); e.target.value = ''; });
   $('#f-gallery', el).addEventListener('change', (e) => { addFiles([...e.target.files]); e.target.value = ''; });
 
+  evInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); addEvent(evInput.value); evInput.value = ''; }
+  });
+
   renderTags();
+  renderEvents();
   renderPhotos();
   if (isNew) startGps(); else renderPos();
 }
@@ -892,9 +1256,41 @@ async function init() {
   });
   $('#pin-list').addEventListener('click', (e) => {
     const id = e.target.closest('.card')?.dataset.id;
-    if (id) openDetail(id);
+    if (!id) return;
+    if (state.selected) {
+      if (state.selected.has(id)) state.selected.delete(id); else state.selected.add(id);
+      renderSelection();
+      renderList();
+    } else {
+      openDetail(id);
+    }
   });
   $('#map-filter-note').addEventListener('click', () => showView('list'));
+  $('#event-btn').addEventListener('click', openEventPicker);
+  $('#map-legend').addEventListener('click', (e) => {
+    if (e.target.closest('[data-legend-toggle]')) {
+      localStorage.setItem('lw-legend-open', localStorage.getItem('lw-legend-open') === '0' ? '1' : '0');
+      return renderLegend();
+    }
+    if (e.target.closest('[data-legend-all]')) {
+      saveSettings({ hiddenLabels: [] });
+      return renderAll();
+    }
+    const t = e.target.closest('[data-legend]')?.dataset.legend;
+    if (t !== undefined) toggleLabel(t);
+  });
+  $('#hidden-note').addEventListener('click', () => { saveSettings({ hiddenLabels: [] }); renderAll(); });
+  $('#btn-select').addEventListener('click', () => setSelectMode(true));
+  $('#select-bar').addEventListener('click', (e) => {
+    const a = e.target.closest('[data-sel]')?.dataset.sel;
+    if (a === 'done') setSelectMode(false);
+    if (a === 'none') { state.selected.clear(); renderSelection(); renderList(); }
+    if (a === 'all') { for (const p of visiblePins()) state.selected.add(p.id); renderSelection(); renderList(); }
+  });
+  $('#sel-actions').addEventListener('click', (e) => {
+    const a = e.target.closest('[data-bulk]')?.dataset.bulk;
+    if (a) runBulk(a);
+  });
 
   bindSettings();
 

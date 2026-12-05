@@ -25,6 +25,27 @@ export function normalizeTags(list) {
   return out;
 }
 
+export function normalizeEvent(name) {
+  return String(name).replace(/,/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+}
+
+/** Doppelte (ohne Groß-/Kleinschreibung) entfernen; bekannte Schreibweise bevorzugen. */
+export function normalizeEvents(list, known = []) {
+  const out = [];
+  for (const raw of list) {
+    let n = normalizeEvent(raw);
+    if (!n) continue;
+    const k = known.find((x) => x.toLowerCase() === n.toLowerCase());
+    if (k) n = k;
+    if (!out.some((x) => x.toLowerCase() === n.toLowerCase())) out.push(n);
+  }
+  return out;
+}
+
+export function sameEvent(a, b) {
+  return String(a).toLowerCase() === String(b).toLowerCase();
+}
+
 export function formatDateTime(ms) {
   if (!ms) return '–';
   return new Date(ms).toLocaleString('de-DE', {
