@@ -135,7 +135,7 @@ test('eigene Zusatzspalten bleiben erhalten', () => {
 
 test('Veranstaltungen werden gespeichert, alte Apps überschreiben sie nicht', () => {
   let res = post({ action: 'sync', key, since: 0, changes: [pin('iiiiiiii-9', { events: ['Leviathan 2026', 'Test, mit Komma'], updatedAt: 10 })] });
-  assert.equal(res.version, 3);
+  assert.equal(res.version, 4);
   assert.deepEqual(res.pins.find((x) => x.id === 'iiiiiiii-9').events, ['Leviathan 2026', 'Test mit Komma']);
   // ältere App-Version schickt kein "events"-Feld -> Zuordnung bleibt erhalten
   const old = pin('iiiiiiii-9', { title: 'von alter App', updatedAt: 11 });
@@ -147,7 +147,7 @@ test('Veranstaltungen werden gespeichert, alte Apps überschreiben sie nicht', (
   // leere Liste entfernt die Zuordnung bewusst
   res = post({ action: 'sync', key, since: 0, changes: [pin('iiiiiiii-9', { events: [], updatedAt: 12 })] });
   assert.deepEqual(res.pins.find((x) => x.id === 'iiiiiiii-9').events, []);
-  assert.equal(post({ action: 'ping', key }).version, 3);
+  assert.equal(post({ action: 'ping', key }).version, 4);
 });
 
 test('fehlende Spalte "events" wird in bestehender Tabelle ergänzt', () => {
@@ -262,6 +262,63 @@ test('Zufallsdaten: Erstvergabe im Backend = bisherige Berechnung in der App (20
     assert.deepEqual(Object.keys(res.labelColors).sort(), [...tagsInUse].sort(), `Lauf ${run}`);
     for (const t of tagsInUse) assert.equal(res.labelColors[t], colorsMod.tagColor(t), `Lauf ${run}: ${t}`);
   }
+});
+
+test('Sync-Cursor liegt 2 Minuten zurück: zeitgleiche Änderungen gehen nicht verloren', () => {
+  const { g } = freshGas();
+  const k = g.props.get('GROUP_KEY');
+  const post2 = (body) => JSON.parse(g.context.doPost({ postData: { contents: JSON.stringify({ key: k, ...body }) } }).getContent());
+  const r1 = post2({ action: 'sync', since: 0, changes: [pin('vvvvvvvv-01', { createdAt: 1 })] });
+  const written = r1.pins[0].serverTime;
+  assert.equal(written - r1.serverNow, g.context.SYNC_OVERLAP_MS);
+  assert.equal(g.context.SYNC_OVERLAP_MS, 120000);
+  // Fall "Bearbeitung in der Tabelle, während ein Sync lief": Zeitstempel kurz vor dem Sync-Zeitpunkt
+  const sh = g.sheets.get('Pins');
+  const head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+  sh.getRange(2, head.indexOf('title') + 1, 1, 1).setValues([['von Hand']]);
+  sh.getRange(2, head.indexOf('serverTime') + 1, 1, 1).setValues([[String(written - 5000)]]);
+  const r2 = post2({ action: 'sync', since: r1.serverNow, changes: [] });
+  assert.equal(r2.pins.length, 1);
+  assert.equal(r2.pins[0].title, 'von Hand');
+});
+
+test('Fehler im Blatt "Labels" verhindert den Sync der Pins nicht', () => {
+  const { g, sync } = freshGas();
+  sync([pin('wwwwwwww-01', { tags: ['a'] })]);
+  g.sheets.get('Labels').getRange = () => { throw new Error('kaputt'); };
+  const res = sync([pin('wwwwwwww-02', { tags: ['b'] })]);
+  assert.equal(res.ok, true);
+  assert.ok(res.pins.some((p) => p.id === 'wwwwwwww-02'));
+  assert.equal(res.labelColors, undefined);
+  assert.ok(g.log.some((l) => /Label-Farben nicht aktualisiert/.test(l)), 'Fehler wird protokolliert');
+});
+
+test('eigene Spalten im Blatt "Labels" bleiben beim richtigen Label', () => {
+  const { g, sync, labelRows } = freshGas();
+  sync([pin('xxxxxxxx-01', { tags: ['eins', 'zwei', 'drei'], createdAt: 1 })]);
+  const sh = g.sheets.get('Labels');
+  const notes = { eins: 'Notiz 1', zwei: 'Notiz 2', drei: 'Notiz 3' };
+  sh.getRange(2, 1, 3, 1).getValues().forEach(([l], i) => sh.getRange(2 + i, 4, 1, 1).setValues([[notes[l]]]));
+  const before = Object.fromEntries(labelRows().map((r) => [r[0], r[1]]));
+  sync([pin('xxxxxxxx-01', { tags: ['drei', 'vier'], createdAt: 1, updatedAt: 5000 })]);
+  const rows = sh.getRange(2, 1, sh.getLastRow() - 1, 4).getValues().filter((r) => r[0]);
+  assert.deepEqual(rows.map((r) => r[0]).sort(), ['drei', 'vier']);
+  const drei = rows.find((r) => r[0] === 'drei');
+  assert.equal(drei[3], 'Notiz 3');
+  assert.equal(drei[1], before.drei);
+  assert.equal(rows.find((r) => r[0] === 'vier')[3], '');
+});
+
+test('alle Labels entfernt (Blatt ohne freie Zeilen): Blatt bleibt gültig', () => {
+  const { g, sync, labelRows } = freshGas(); // Blätter haben hier nur 3 Zeilen
+  sync([pin('yyyyyyyy-01', { tags: ['p', 'q'], createdAt: 1 })]);
+  assert.equal(g.sheets.get('Labels').getMaxRows(), 3);
+  let res = sync([pin('yyyyyyyy-01', { tags: [], createdAt: 1, updatedAt: 5000 })]);
+  assert.deepEqual(res.labelColors, {});
+  assert.deepEqual(labelRows(), []);
+  res = sync([pin('yyyyyyyy-01', { tags: ['r'], createdAt: 1, updatedAt: 6000 })]);
+  assert.deepEqual(Object.keys(res.labelColors), ['r']);
+  assert.equal(g.sheets.get('Labels').getRange(1, 1, 1, 1).getValues()[0][0], 'label');
 });
 
 console.log(`\n${passed} Backend-Tests bestanden.`);

@@ -868,12 +868,25 @@ async function openEditor(existing = null) {
       deleted: false,
       dirty: true
     };
+    // Pin und neue Fotos gemeinsam speichern: Scheitert etwas (z. B. Speicher voll), wird nichts
+    // gespeichert und der Editor bleibt mit allen Eingaben offen.
+    const ops = [];
     for (const ph of photoItems.filter((p) => p.isNew)) {
-      await db.put('thumbs', { id: ph.id, thumb: ph.thumb });
-      await db.put('photos', { id: ph.id, pinId: pin.id, state: 'pending', data: ph.data, type: ph.type });
+      ops.push({ store: 'thumbs', value: { id: ph.id, thumb: ph.thumb } });
+      ops.push({ store: 'photos', value: { id: ph.id, pinId: pin.id, state: 'pending', data: ph.data, type: ph.type } });
     }
-    for (const pid of removedPhotoIds) await deletePhoto(pid);
-    await db.put('pins', pin);
+    ops.push({ store: 'pins', value: pin });
+    try {
+      await db.putAll(ops);
+    } catch (e) {
+      saving = false;
+      const reason = e?.name === 'QuotaExceededError' ? 'Der Speicher des Handys ist voll' : (e?.message || String(e));
+      toast(`Speichern fehlgeschlagen: ${reason}. Deine Eingaben sind noch da.`, 8000);
+      return;
+    }
+    for (const pid of removedPhotoIds) {
+      try { await deletePhoto(pid); } catch { /* nur Aufräumen */ }
+    }
     requestPersistentStorage();
     closeOverlay();
     toast(isNew ? 'Pin gespeichert' : 'Änderungen gespeichert');
@@ -1148,6 +1161,7 @@ function bindSettings() {
     const warn = pending ? ` ${pending} Änderungen sind noch NICHT hochgeladen und gehen verloren!` : '';
     if (!(await confirmDialog(`Alle lokalen Pins und Fotos auf diesem Gerät löschen?${warn}`, 'Löschen', true))) return;
     await db.clearAll();
+    await loadServerColors(); // gespeicherte Label-Farben sind mit gelöscht
     await loadPins();
     await refreshPending();
     toast('Lokale Daten gelöscht');

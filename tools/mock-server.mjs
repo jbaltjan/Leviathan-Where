@@ -93,7 +93,24 @@ function createGoogleMocks({ maxRows = 5, maxCols = 20 } = {}) {
       this.maxCols += n;
     }
     getRange(row, col, nr = 1, nc = 1) { return new Range(this, row, col, nr, nc); }
-    setFrozenRows() { return this; }
+    setFrozenRows(n) { this.frozen = n; return this; }
+    deleteRow(r) { return this.deleteRows(r, 1); }
+    deleteRows(r, n) {
+      if (r < 1 || n < 1 || r + n - 1 > this.maxRows) throw new Error('Ungültige Zeile');
+      if (this.maxRows - n <= (this.frozen || 0)) throw new Error('Sorry, it is not possible to delete all non-frozen rows.');
+      for (const m of [this.cells, this.formats]) {
+        const moved = new Map();
+        for (const [k, v] of m) {
+          const [row, col] = k.split(':').map(Number);
+          if (row < r) moved.set(k, v);
+          else if (row >= r + n) moved.set(`${row - n}:${col}`, v);
+        }
+        m.clear();
+        for (const [k, v] of moved) m.set(k, v);
+      }
+      this.maxRows -= n;
+      return this;
+    }
   }
 
   const sheets = new Map();

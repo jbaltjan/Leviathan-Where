@@ -428,6 +428,40 @@ await step('Label-Farben sind fest: Änderung im Blatt „Labels“ kommt auf al
   await syncViaPill(p);
 });
 
+await step('Speichern bei vollem Speicher: Hinweis, nichts halb gespeichert, Eingaben bleiben', async () => {
+  const p = A.page;
+  await p.click('.tabbar button[data-view="map"]');
+  await p.click('#fab-add');
+  await p.fill('#f-title', 'Speicher voll');
+  await p.setInputFiles('#f-gallery', photoPath);
+  await p.waitForSelector('#f-photos img');
+  await p.waitForFunction(() => /\d+\.\d{6}/.test(document.querySelector('#f-pos').textContent));
+  const count = () => p.evaluate(async () => {
+    const db = await import('./js/db.js');
+    return { pins: (await db.getAll('pins')).length, photos: (await db.getAll('photos')).length, thumbs: (await db.getAll('thumbs')).length };
+  });
+  const before = await count();
+  // Pins-Speicher wirft wie ein volles Handy; Fotos stehen in derselben Transaktion davor
+  await p.evaluate(() => {
+    const orig = IDBObjectStore.prototype.put;
+    window.__restorePut = () => { IDBObjectStore.prototype.put = orig; };
+    IDBObjectStore.prototype.put = function (...a) {
+      if (this.name === 'pins') throw new DOMException('voll', 'QuotaExceededError');
+      return orig.apply(this, a);
+    };
+  });
+  await p.click('[data-a="save"]');
+  await p.waitForFunction(() => /Speichern fehlgeschlagen: Der Speicher des Handys ist voll/.test(document.querySelector('#toast').textContent));
+  assert.equal(await p.inputValue('#f-title'), 'Speicher voll');
+  assert.deepEqual(await count(), before, 'nichts halb gespeichert');
+  await p.evaluate(() => window.__restorePut());
+  await p.click('[data-a="save"]');
+  await p.waitForSelector('#f-title', { state: 'detached' });
+  const after = await count();
+  assert.deepEqual(after, { pins: before.pins + 1, photos: before.photos + 1, thumbs: before.thumbs + 1 });
+  await waitFor(() => !!rowByTitle('Speicher voll'));
+});
+
 await step('Veraltetes Backend: App synchronisiert nicht und zeigt Hinweis', async () => {
   srv.gas.context.API_VERSION = 1;
   const before = srv.rows().length;
@@ -441,7 +475,7 @@ await step('Veraltetes Backend: App synchronisiert nicht und zeigt Hinweis', asy
   await createPin(page, { title: 'Darf nicht hoch' });
   await page.waitForTimeout(1500);
   assert.equal(srv.rows().length, before);
-  srv.gas.context.API_VERSION = 3;
+  srv.gas.context.API_VERSION = 4;
   await syncViaPill(page);
   await waitFor(() => !!rowByTitle('Darf nicht hoch'));
   await C.close();

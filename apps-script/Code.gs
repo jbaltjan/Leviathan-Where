@@ -13,7 +13,11 @@ var HEADERS = [
   'id', 'title', 'description', 'tags', 'lat', 'lng', 'accuracy', 'photos',
   'createdBy', 'createdAt', 'updatedBy', 'updatedAt', 'deleted', 'serverTime', 'maps', 'events'
 ];
-var API_VERSION = 3;
+var API_VERSION = 4; // 2: Veranstaltungen, 3: Label-Farben, 4: Sync-Überlappung
+// Der Sync-Cursor (serverNow) wird so weit zurückgesetzt, damit Änderungen, die zeitgleich mit einem
+// Sync entstehen (Bearbeitung in der Tabelle, minimal abweichende Server-Uhren), nicht verloren gehen.
+// Folge: Änderungen der letzten 2 Minuten werden erneut geschickt; die App erkennt sie als bekannt.
+var SYNC_OVERLAP_MS = 2 * 60 * 1000;
 var LABEL_SHEET = 'Labels';
 var LABEL_HEADERS = ['label', 'color', 'since'];
 // Muss mit web/js/colors.js übereinstimmen (wird getestet).
@@ -132,7 +136,7 @@ function onEdit(e) {
 
 /**
  * Anfrage:  { since: Zahl (serverTime der letzten Sync), changes: [Pin, ...] }
- * Antwort:  { ok, serverNow, pins: [Pin, ...] }
+ * Antwort:  { ok, version, serverNow (= Cursor für die nächste Anfrage), pins: [Pin, ...], labelColors }
  * Konfliktregel: pro Pin gewinnt der höhere updatedAt-Wert.
  * Die Antwort enthält alle Pins mit serverTime >= since sowie den aktuellen
  * Serverstand jedes gesendeten Pins.
@@ -144,7 +148,8 @@ function handleSync_(req) {
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
-    var sheet = getSheet_();
+    var ss = getSpreadsheet_();
+    var sheet = getSheet_(ss);
     var cols = headerMap_(sheet);
     var width = sheet.getLastColumn();
     var lastRow = sheet.getLastRow();
@@ -193,8 +198,15 @@ function handleSync_(req) {
       all.push(p);
       if (p.serverTime >= since || touched[p.id]) out.push(p);
     }
-    var labelColors = updateLabelColors_(all, now);
-    return { ok: true, version: API_VERSION, serverNow: now, pins: out, labelColors: labelColors };
+    var result = { ok: true, version: API_VERSION, serverNow: now - SYNC_OVERLAP_MS, pins: out };
+    // Ein Problem mit den Label-Farben darf den Sync der Pins nicht verhindern.
+    // Ohne labelColors behält die App die zuletzt bekannten Farben.
+    try {
+      result.labelColors = updateLabelColors_(ss, all, now);
+    } catch (err) {
+      Logger.log('Label-Farben nicht aktualisiert: ' + err);
+    }
+    return result;
   } finally {
     lock.releaseLock();
   }
@@ -297,7 +309,7 @@ function rowToPin_(row, cols) {
  * Reihenfolge neuer Labels: zuerst solche an erster Stelle eines Pins, dann ältere zuerst
  * (entspricht der bisherigen Berechnung in der App, damit beim Umstieg nichts springt).
  */
-function updateLabelColors_(pins, now) {
+function updateLabelColors_(ss, pins, now) {
   // Object.create(null): Labels wie "constructor" oder "__proto__" sind sonst schon "vorhanden".
   var firstSeen = Object.create(null), primary = Object.create(null);
   pins.forEach(function (p) {
@@ -308,45 +320,51 @@ function updateLabelColors_(pins, now) {
     });
   });
 
-  var sheet = getSpreadsheet_().getSheetByName(LABEL_SHEET);
+  var sheet = ss.getSheetByName(LABEL_SHEET);
   if (!sheet) {
-    sheet = getSpreadsheet_().insertSheet(LABEL_SHEET);
+    sheet = ss.insertSheet(LABEL_SHEET);
     sheet.getRange(1, 1, sheet.getMaxRows(), LABEL_HEADERS.length).setNumberFormat('@');
     sheet.getRange(1, 1, 1, LABEL_HEADERS.length).setValues([LABEL_HEADERS]).setFontWeight('bold');
     sheet.setFrozenRows(1);
   }
   var lastRow = sheet.getLastRow();
-  var oldRows = lastRow > 1 ? sheet.getRange(2, 1, lastRow - 1, LABEL_HEADERS.length).getValues() : [];
+  var rows = lastRow > 1 ? sheet.getRange(2, 1, lastRow - 1, LABEL_HEADERS.length).getValues() : [];
 
-  var kept = [], used = Object.create(null), known = Object.create(null), changed = false;
-  oldRows.forEach(function (r) {
+  // Zeilen werden nur einzeln geändert, gelöscht oder angehängt, damit eigene Spalten
+  // (z. B. Notizen in Spalte D) bei ihrem Label bleiben.
+  var map = Object.create(null), used = Object.create(null), seen = Object.create(null);
+  var toDelete = [], toFix = Object.create(null);
+  rows.forEach(function (r, i) {
+    var rowNo = i + 2;
     var label = String(r[0]).trim();
+    if (!label) return;                                                       // leere Zeile
+    if (label in seen || !(label in firstSeen)) { toDelete.push(rowNo); return; } // doppelt / nicht mehr benutzt
+    seen[label] = true;
     var color = String(r[1]).trim();
-    if (!label || known[label] || !(label in firstSeen)) { if (label) changed = true; return; } // nicht mehr benutzt
-    if (!COLOR_PATTERN.test(color)) { changed = true; return; } // ungültig -> neu vergeben
-    known[label] = true;
+    if (!COLOR_PATTERN.test(color)) { toFix[label] = rowNo; return; }          // ungültig -> neu vergeben
+    map[label] = color;
     used[color.toLowerCase()] = true;
-    kept.push([label, color, String(r[2] || '')]);
   });
 
   var byAge = function (a, b) { return firstSeen[a] - firstSeen[b] || (a < b ? -1 : a > b ? 1 : 0); };
-  var fresh = Object.keys(firstSeen).filter(function (t) { return !known[t]; });
+  var fresh = Object.keys(firstSeen).filter(function (t) { return !(t in map); });
   var order = fresh.filter(function (t) { return primary[t]; }).sort(byAge)
     .concat(fresh.filter(function (t) { return !primary[t]; }).sort(byAge));
+  var append = [];
   order.forEach(function (t) {
     var color = freeColor_(t, used);
     used[color] = true;
-    kept.push([t, color, String(now)]);
-    changed = true;
+    map[t] = color;
+    if (t in toFix) sheet.getRange(toFix[t], 2, 1, 1).setNumberFormat('@').setValues([[color]]);
+    else append.push([t, color, String(now)]);
   });
 
-  if (changed) {
-    var rows = kept.slice();
-    while (rows.length < oldRows.length) rows.push(['', '', '']); // übrig gebliebene Zeilen leeren
-    if (rows.length) writeRows_(sheet, 2, rows);
+  if (toDelete.length) {
+    // Sheets erlaubt nicht, alle nicht fixierten Zeilen zu löschen.
+    if (sheet.getMaxRows() - 1 <= toDelete.length) sheet.insertRowsAfter(sheet.getMaxRows(), 1);
+    for (var d = toDelete.length - 1; d >= 0; d--) sheet.deleteRow(toDelete[d]);
   }
-  var map = Object.create(null);
-  kept.forEach(function (r) { map[r[0]] = r[1]; });
+  if (append.length) writeRows_(sheet, sheet.getLastRow() + 1, append);
   return map;
 }
 
@@ -406,8 +424,8 @@ function getSpreadsheet_() {
   return ssId ? SpreadsheetApp.openById(ssId) : SpreadsheetApp.getActiveSpreadsheet();
 }
 
-function getSheet_() {
-  var sheet = getSpreadsheet_().getSheetByName(SHEET_NAME);
+function getSheet_(ss) {
+  var sheet = (ss || getSpreadsheet_()).getSheetByName(SHEET_NAME);
   if (!sheet) throw new Error('not_set_up');
   ensureHeaders_(sheet);
   return sheet;

@@ -64,6 +64,24 @@ export async function put(name, value) {
   return reqP((await store(name, 'readwrite')).put(value));
 }
 
+/** Mehrere Datensätze in einer Transaktion schreiben: alles oder nichts. ops: [{ store, value }] */
+export async function putAll(ops) {
+  const db = await openDb();
+  const names = [...new Set(ops.map((o) => o.store))];
+  return new Promise((resolve, reject) => {
+    let tx = null;
+    try {
+      tx = db.transaction(names, 'readwrite');
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error || new DOMException('Transaktion abgebrochen', 'AbortError'));
+      for (const o of ops) tx.objectStore(o.store).put(o.value);
+    } catch (e) {
+      try { tx?.abort(); } catch { /* schon beendet */ }
+      reject(e);
+    }
+  });
+}
+
 export async function del(name, key) {
   return reqP((await store(name, 'readwrite')).delete(key));
 }

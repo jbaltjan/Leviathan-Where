@@ -100,7 +100,7 @@ Falls er nach außen gelangt: Funktion `rotateKey` im Apps Script ausführen und
   fest bleibt, auch wenn das Label nach vorne rückt oder neue Labels dazukommen. Erst wenn ein Label aus allen Pins
   verschwunden ist, wird seine Farbe wieder frei. Bis 12 Labels bekommt jedes eine eigene Farbe, danach wiederholen sich Farben.
   Farben lassen sich im Blatt „Labels“ von Hand ändern (Format `#rrggbb`, z. B. `#ff8800`); ungültige Werte ersetzt das
-  Backend beim nächsten Sync. Ein offline neu angelegtes Label zeigt bis zum nächsten Sync eine vorläufige Farbe.
+  Backend beim nächsten Sync. Eigene Spalten rechts daneben (z. B. Notizen) bleiben beim jeweiligen Label. Ein offline neu angelegtes Label zeigt bis zum nächsten Sync eine vorläufige Farbe.
   Im Editor ein Label antippen, um es nach vorne zu holen.
 - **Legende auf der Karte:** Label antippen blendet alle Pins mit dieser Farbe aus bzw. wieder ein. Gilt auch für die Liste.
 - **Mehrfachauswahl** (Liste → *Auswählen*): markierte Pins einer Veranstaltung zuordnen, aus der aktuellen Veranstaltung entfernen,
@@ -142,6 +142,7 @@ Kein Build-Schritt. Lokal testen (Node 22):
 node tools/mock-server.mjs        # Web-App auf :8080, simuliertes Backend auf :8081 (Schlüssel wird ausgegeben)
 node tests/backend.test.mjs       # Tests für Code.gs
 node tests/colors.test.mjs        # Tests für die Label-Farben
+node tests/api.test.mjs           # Tests für Server-Aufrufe (Zeitbegrenzung, Abbruch)
 node tests/e2e.test.mjs           # Browser-Test mit zwei Geräten (benötigt Playwright + Chromium)
 ```
 

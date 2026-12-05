@@ -6,9 +6,10 @@
   "type": "module",
   "scripts": {
     "dev": "node tools/mock-server.mjs",
-    "test": "node tests/backend.test.mjs && node tests/colors.test.mjs && node tests/e2e.test.mjs",
+    "test": "node tests/backend.test.mjs && node tests/colors.test.mjs && node tests/api.test.mjs && node tests/e2e.test.mjs",
     "test:backend": "node tests/backend.test.mjs",
     "test:colors": "node tests/colors.test.mjs",
+    "test:api": "node tests/api.test.mjs",
     "test:e2e": "node tests/e2e.test.mjs"
   }
 }

@@ -29,11 +29,13 @@ export async function call(action, payload = {}, timeoutMs = 30000, override = n
   const s = override || getSettings();
   if (!s.apiUrl || !s.key) throw new ApiError('not_configured');
   const ctrl = new AbortController();
+  // Die Zeitbegrenzung gilt bis die Antwort vollständig da ist: Bei schwachem Netz kann die
+  // Übertragung auch nach dem Start der Antwort hängen bleiben.
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  let res;
+  let text;
   try {
     // text/plain vermeidet einen CORS-Preflight, den Apps Script nicht beantwortet.
-    res = await fetch(s.apiUrl, {
+    const res = await fetch(s.apiUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({ ...payload, action, key: s.key }),
@@ -41,15 +43,17 @@ export async function call(action, payload = {}, timeoutMs = 30000, override = n
       cache: 'no-store',
       signal: ctrl.signal
     });
+    if (!res.ok) throw new ApiError(`http_${res.status}`, `HTTP ${res.status}`);
+    text = await res.text();
   } catch (e) {
+    if (e instanceof ApiError) throw e;
     throw new ApiError(e.name === 'AbortError' ? 'timeout' : 'network');
   } finally {
     clearTimeout(timer);
   }
-  if (!res.ok) throw new ApiError(`http_${res.status}`, `HTTP ${res.status}`);
   let data;
   try {
-    data = JSON.parse(await res.text());
+    data = JSON.parse(text);
   } catch {
     throw new ApiError('invalid_response');
   }

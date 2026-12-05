@@ -22,6 +22,8 @@ jobs:
         run: node tests/backend.test.mjs
       - name: Farb-Tests
         run: node tests/colors.test.mjs
+      - name: API-Tests (Zeitbegrenzung, Verbindungsabbruch)
+        run: node tests/api.test.mjs
 
   deploy:
     needs: test
