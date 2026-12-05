@@ -1,0 +1,13 @@
+{
+  "name": "leviathan-where",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Offline-fähige Web-App zum Markieren und Teilen von Verstecken (LARP).",
+  "type": "module",
+  "scripts": {
+    "dev": "node tools/mock-server.mjs",
+    "test": "node tests/backend.test.mjs && node tests/e2e.test.mjs",
+    "test:backend": "node tests/backend.test.mjs",
+    "test:e2e": "node tests/e2e.test.mjs"
+  }
+}
