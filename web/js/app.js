@@ -920,7 +920,24 @@ async function openEditor(existing = null) {
   tagInput.addEventListener('input', () => {
     if (tagInput.value.includes(',')) addTagsFromInput();
   });
-  $('#f-cam', el).addEventListener('change', (e) => { addFiles([...e.target.files]); e.target.value = ''; });
+  $('#f-cam', el).addEventListener('change', (e) => { camPicked = true; addFiles([...e.target.files]); e.target.value = ''; });
+  // Öffnet sich die Kamera-App, wird die Seite kurz unsichtbar. Passiert das nicht, fehlt meist die
+  // Kamera-Berechtigung des Browsers (Android: tippen bewirkt dann gar nichts).
+  let camPicked = false;
+  $('#f-cam', el).addEventListener('click', () => {
+    camPicked = false;
+    let left = false;
+    const onVis = () => { if (document.visibilityState === 'hidden') left = true; };
+    document.addEventListener('visibilitychange', onVis);
+    setTimeout(() => {
+      document.removeEventListener('visibilitychange', onVis);
+      if (!left && !camPicked && document.body.contains(el)) {
+        $('#f-photo-status', el).textContent = 'Kamera öffnet sich nicht? Dem Browser die Kamera erlauben ' +
+          '(Android: Einstellungen → Apps → Chrome → Berechtigungen → Kamera). Bis dahin: Foto mit der ' +
+          'Kamera-App machen und über „Galerie“ hinzufügen.';
+      }
+    }, 2000);
+  });
   $('#f-gallery', el).addEventListener('change', (e) => { addFiles([...e.target.files]); e.target.value = ''; });
 
   evInput.addEventListener('keydown', (e) => {
